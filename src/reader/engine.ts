@@ -198,7 +198,11 @@ export class Book {
     const pl = parseFloat(cs.paddingLeft) || 0
     const pt = parseFloat(cs.paddingTop) || 0
     const pr = parseFloat(cs.paddingRight) || 0
-    if (this.flow === 'cols') return { x: r.left + pl + 30, y: r.top + pt + 30 }
+    if (this.flow === 'cols') {
+      // 單欄在寬螢幕會置中，欄不一定貼著卡片左緣：用內文框排版時的左緣（頁面對齊後每頁的欄都在同一處）
+      const colLeft = this.root.getBoundingClientRect().left + this.host.scrollLeft
+      return { x: Math.max(r.left + pl, colLeft) + 30, y: r.top + pt + 30 }
+    }
     if (this.flow === 'vrl') return { x: r.right - pr - 14, y: r.top + pt + 40 }
     // 取樣點要落在內文裡，不能落在章號標籤上
     const top = Math.max(r.top + 24, this.root.getBoundingClientRect().top + 8)

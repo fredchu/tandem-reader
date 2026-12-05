@@ -63,6 +63,7 @@
   let flow = $state<'y' | 'cols' | 'vrl'>('y')
   let bookVertical = $state(false)
   let canColumns = $state(false)
+  let oneCol = $state(false)
 
   const mine = $derived(!!item?.audio && now.id === id)
   const playing = $derived(mine && (now.state === 'playing' || now.state === 'loading'))
@@ -205,8 +206,12 @@
     const probe = root.querySelector('p') ?? root
     bookVertical = /vertical/.test(getComputedStyle(root).writingMode) || /vertical/.test(getComputedStyle(probe).writingMode)
     const v = prefs.vertical === 'on' || (prefs.vertical === 'book' && bookVertical)
-    canColumns = !v && host.clientWidth >= 820 && !item.imageBook && item.kind !== 'audio'
-    flow = book.flow = v ? 'vrl' : canColumns && prefs.layout === 'columns' ? 'cols' : 'y'
+    const canPage = !v && !item.imageBook && item.kind !== 'audio'
+    canColumns = canPage && host.clientWidth >= 820
+    // 單欄翻頁沿用雙欄的分頁方式（只是一頁一欄），所以斷頁一定落在兩行之間，不會切半行
+    const two = canColumns && prefs.layout === 'columns'
+    oneCol = canPage && !two && prefs.layout === 'pages'
+    flow = book.flow = v ? 'vrl' : two || oneCol ? 'cols' : 'y'
     await tick()
     book.vrlClip()
   }
@@ -576,6 +581,23 @@
   }
   // 看內文卡本身的大小，不看視窗：收起／打開側欄或播放器、切全螢幕時視窗沒變，卡片卻變了，
   // 只看視窗的話雙欄的翻頁寬度會停在舊值，畫面就卡在兩頁中間，看起來像三欄
+  // 單欄、雙欄：手指左右滑一下就翻一頁（原生的自由捲動會停在兩頁中間，所以關掉了）
+  let touch0: { x: number; y: number; t: number } | null = null
+  function onTouchStart(e: TouchEvent) {
+    touch0 = flow === 'cols' && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null
+  }
+  function onTouchEnd(e: TouchEvent) {
+    if (!touch0) return
+    const t = e.changedTouches[0]
+    const dx = t.clientX - touch0.x
+    const dy = t.clientY - touch0.y
+    const quick = Date.now() - touch0.t < 800
+    touch0 = null
+    if (!quick || Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+    if (getSelection()?.isCollapsed === false) return
+    page(dx < 0 ? 1 : -1)
+    markUser()
+  }
   let resizeTimer = 0
   let lastSize = ''
   const sizeWatch = new ResizeObserver(() => {
@@ -634,6 +656,7 @@
   data-bi={item?.bilingual ? prefs.bilingual : null}
   data-flow={flow}
   data-font={prefs.font}
+  data-ncol={oneCol ? '1' : '2'}
   data-spacing={prefs.spacing === 'book' ? 'book' : 'set'}
   data-indent={prefs.indent}
   data-align={prefs.align}
@@ -652,6 +675,8 @@
         <button onclick={toggleDeck} aria-pressed={!prefs.deck} aria-label={prefs.deck ? '收起播放器' : '顯示播放器'} title={prefs.deck ? '收起播放器' : '顯示播放器'}><Icon name="tape" size={19} /></button>
         {#if wideScreen}
           <button onclick={toggleSidebar} aria-pressed={!prefs.sidebar} aria-label={prefs.sidebar ? '收起側欄' : '顯示側欄'} title={prefs.sidebar ? '收起側欄' : '顯示側欄'}><Icon name="side" size={19} /></button>
+        {:else}
+          <button onclick={() => (sheet = sheet ? '' : 'toc')} aria-pressed={!!sheet} aria-label={sheet ? '關閉側欄' : '打開側欄'} title={sheet ? '關閉側欄' : '打開側欄'}><Icon name="side" size={19} /></button>
         {/if}
         {#if canFull}
           <button onclick={toggleFull} aria-pressed={full} aria-label={full ? '離開全螢幕' : '全螢幕'} title={full ? '離開全螢幕（F）' : '全螢幕（F）'}><Icon name={full ? 'min' : 'max'} size={19} /></button>
@@ -666,7 +691,7 @@
     </div>
   </header>
 
-  <main class="card" bind:this={host} onscroll={onScroll} ontouchmove={markUser} aria-busy={loading}>
+  <main class="card" bind:this={host} onscroll={onScroll} ontouchstart={onTouchStart} ontouchmove={markUser} ontouchend={onTouchEnd} aria-busy={loading}>
     {#if lowAlign && item?.audio}
       <p class="notice" data-ui>原文和聲音對不太起來（{Math.round((item.audio.alignRate ?? 0) * 100)}%），先用逐字稿顯示。可到「配對」換一本原文。</p>
     {/if}
@@ -771,6 +796,9 @@
     </div>
   </footer>
 
+  {#if sheet && !wide}
+    <button class="scrim" onclick={() => (sheet = '')} aria-label="關閉側欄"></button>
+  {/if}
   {#if sheet || wide}
     <aside class="sheet" class:open={!!sheet} aria-label="目錄、畫線與顯示">
       <div class="tabs">
@@ -1324,6 +1352,25 @@
     border-top: 6px solid var(--blue);
     padding-bottom: var(--safe-b);
   }
+  /* 沒固定在旁邊的時候（手機、或寬螢幕收起側欄後）從右邊滑出來 */
+  .sheet:not(.wide .sheet) {
+    top: 0;
+    left: auto;
+    width: min(88vw, 360px);
+    max-height: none;
+    border-top: 0;
+    border-left: 6px solid var(--blue);
+    padding-top: var(--safe-t);
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 29;
+    background: rgb(0 0 0 / 0.4);
+  }
+  :global(:root[data-eink='true']) .scrim {
+    background: transparent;
+  }
   .wide .sheet {
     position: static;
     grid-column: 2;
@@ -1526,6 +1573,21 @@
     column-fill: auto;
     column-rule: 1px solid var(--rule);
   }
+  .deckapp[data-flow='cols'] .card {
+    overflow-x: hidden;
+  }
+  .deckapp[data-ncol='1'] .bk {
+    /* column-count: 1 會被瀏覽器當成「不分欄」，內容就不會往旁邊排成一頁一頁；
+       改給一個比畫面寬的欄寬，排得下的只有一欄，欄寬會自動撐滿 */
+    column-count: auto;
+    column-width: 200vw;
+    column-rule: none;
+    /* 寬螢幕照「一行最長」置中；欄距要大到旁邊兩頁都藏在畫面外：欄距＝卡片寬－欄寬 */
+    width: min(var(--measure), 100%);
+    margin-left: auto !important;
+    margin-right: auto !important;
+    column-gap: calc(100cqw + 2 * var(--pad) - min(var(--measure), 100cqw));
+  }
   .deckapp[data-flow='cols'] .bk :global(img) {
     max-height: 70vh;
   }
@@ -1572,7 +1634,8 @@
     text-indent: 0 !important;
   }
   /* 窄欄（手機）兩端對齊會把中文字距拉開：照書本時改靠左；雙欄與電子紙不受影響 */
-  .deckapp[data-flow='y'] .card {
+  .deckapp[data-flow='y'] .card,
+  .deckapp[data-ncol='1'][data-flow='cols'] .card {
     container-type: inline-size;
   }
   @container (max-width: 34em) {

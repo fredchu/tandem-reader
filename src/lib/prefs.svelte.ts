@@ -20,7 +20,7 @@ type Prefs = {
   spacing: number | 'book' // 段落間距，em；book＝照書本
   indent: 'book' | 'on' | 'off'
   align: 'book' | 'justify' | 'start'
-  layout: 'scroll' | 'columns'
+  layout: 'scroll' | 'pages' | 'columns' // pages＝單欄翻頁
   vertical: 'book' | 'on' | 'off'
   s2t: boolean
   bilingual: 'both' | 'zh' | 'en'

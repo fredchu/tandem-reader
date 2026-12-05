@@ -59,9 +59,10 @@
 
   <h3>版面</h3>
   <div class="opt">
-    <span>排列<small>{canColumns ? '雙欄是左右翻頁' : '螢幕夠寬、橫排書才能雙欄'}</small></span>
+    <span>排列<small>{canColumns ? '單欄、雙欄是一頁一頁翻' : '螢幕夠寬才能雙欄；直排書照直排'}</small></span>
     <div class="seg">
-      <button class:on={prefs.layout === 'scroll'} onclick={() => set('layout', 'scroll')}>上下捲動</button>
+      <button class:on={prefs.layout === 'scroll'} onclick={() => set('layout', 'scroll')}>捲動</button>
+      <button class:on={prefs.layout === 'pages'} onclick={() => set('layout', 'pages')}>單欄</button>
       <button class:on={prefs.layout === 'columns'} disabled={!canColumns} onclick={() => set('layout', 'columns')}>雙欄</button>
     </div>
   </div>
