@@ -407,17 +407,17 @@
       return
     }
     if (getSelection()?.isCollapsed === false) return
-    // 左右翻頁的版面：點兩側邊緣翻頁
-    if (flow !== 'y') {
-      const hr = host.getBoundingClientRect()
-      const edge = hr.width * 0.12
-      if (e.clientX < hr.left + edge) return page(flow === 'vrl' ? 1 : -1)
-      if (e.clientX > hr.right - edge) return page(flow === 'vrl' ? -1 : 1)
-    }
     const m = book.markAtPoint(e.clientX, e.clientY)
     if (m) {
       picked = m
       return
+    }
+    // 左右翻頁的版面：點左半邊、右半邊翻頁（點到畫線的地方還是打開畫線）
+    if (flow !== 'y') {
+      if (picked) return void (picked = null)
+      const hr = host.getBoundingClientRect()
+      const left = e.clientX < hr.left + hr.width / 2
+      return page(left === (flow === 'vrl') ? 1 : -1)
     }
     picked = null
     if (!item?.audio) return
@@ -577,8 +577,22 @@
     markUser()
     if (flow === 'y' || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
     e.preventDefault()
+    if (flow === 'cols') {
+      // 單欄、雙欄：滾一下翻一頁，不要停在兩頁中間
+      // 觸控板一撥會連送很多下（含慣性），停頓過才算新的一下
+      const now = Date.now()
+      if (now - wheelAt > 250) wheelArmed = true
+      wheelAt = now
+      if (wheelArmed && Math.abs(e.deltaY) > 4) {
+        wheelArmed = false
+        page(e.deltaY > 0 ? 1 : -1)
+      }
+      return
+    }
     host.scrollLeft += flow === 'vrl' ? -e.deltaY : e.deltaY
   }
+  let wheelAt = 0
+  let wheelArmed = true
   // 看內文卡本身的大小，不看視窗：收起／打開側欄或播放器、切全螢幕時視窗沒變，卡片卻變了，
   // 只看視窗的話雙欄的翻頁寬度會停在舊值，畫面就卡在兩頁中間，看起來像三欄
   // 單欄、雙欄：手指左右滑一下就翻一頁（原生的自由捲動會停在兩頁中間，所以關掉了）

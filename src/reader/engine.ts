@@ -235,7 +235,16 @@ export class Book {
     else {
       const x = f * (h.scrollWidth - h.clientWidth)
       h.scrollLeft = this.flow === 'vrl' ? -x : x
+      this.snap()
     }
+  }
+  // 單欄、雙欄：停在兩頁中間的話，對回最近的整頁
+  snap() {
+    if (this.flow !== 'cols') return
+    const h = this.host
+    const step = this.pageStep()
+    const x = Math.round(Math.round(h.scrollLeft / step) * step)
+    if (Math.abs(x - h.scrollLeft) > 1) h.scrollLeft = x
   }
   resetScroll() {
     this.host.scrollTop = 0
@@ -257,7 +266,9 @@ export class Book {
     const h = this.host
     if (this.flow === 'y') return h.scrollBy({ top: d * (h.clientHeight - 48) })
     if (this.flow === 'vrl') return this.vrlPage(d)
-    h.scrollBy({ left: d * this.pageStep() })
+    // 用「第幾頁」算目標位置：每次都從頭乘，不累加；累加的話小數點誤差一頁一頁疊上去，翻久了整欄會偏一邊
+    const step = this.pageStep()
+    h.scrollTo({ left: Math.round((Math.round(h.scrollLeft / step) + d) * step) })
   }
 
   // ---------- 直排翻頁：每頁都是完整的幾行，不切半行 ----------
@@ -319,8 +330,8 @@ export class Book {
     if (this.flow === 'cols') {
       const cs = getComputedStyle(this.root)
       const gap = parseFloat(cs.columnGap) || 0
-      // 欄是排在內距裡面的，翻一頁的寬度要扣掉內距
-      return this.root.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) + gap
+      // 欄是排在內距裡面的，翻一頁的寬度要扣掉內距；寬度要帶小數（clientWidth 會四捨五入成整數）
+      return this.root.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) + gap
     }
     return h.clientWidth - 40
   }
@@ -342,7 +353,7 @@ export class Book {
       // 對齊到整頁，不要停在兩欄中間
       const step = this.pageStep()
       const target = this.host.scrollLeft + rr.left - hr.left
-      this.host.scrollTo({ left: Math.floor(target / step) * step, behavior })
+      this.host.scrollTo({ left: Math.round(Math.floor((target + 1) / step) * step), behavior })
     } else {
       const dx = where === 'top' ? rr.right - hr.right + 30 : rr.right - hr.right + hr.width * 0.3
       this.host.scrollBy({ left: dx, behavior: 'auto' })
