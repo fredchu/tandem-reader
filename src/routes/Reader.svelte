@@ -174,6 +174,7 @@
   async function openAt(n: number, pos: Pos | null) {
     if (!book) return
     loading = true
+    anchor = -1 // 換章了，舊章的位置不能拿來對
     const ok = await book.show(n)
     loading = false
     if (!ok || !root?.isConnected) return
@@ -211,11 +212,14 @@
   }
 
   // 改了字級、版面等設定：記住讀到哪，重排後回到同一處
+  let anchor = -1
+  let anchorTimer = 0
   async function relayout() {
     if (!book) return
-    const tp = book.topPos()
+    const tp = flow === 'cols' && anchor >= 0 ? { off: anchor } : book.topPos()
     await applyFlow()
     book.scrollToOff(tp.off)
+    anchor = flow === 'cols' ? tp.off : -1
     pins = book.paintMarks()
     placeTab(cue >= 0 ? book.cueRange(cue) : null)
     updateFrac()
@@ -294,6 +298,11 @@
   let clipTimer = 0
   function onScroll() {
     updateFrac()
+    if (flow === 'cols') {
+      // 記住這頁開頭是第幾個字：版面寬度一變，要在畫面更新前跳回同一頁
+      clearTimeout(anchorTimer)
+      anchorTimer = window.setTimeout(() => book && (anchor = book.topPos().off), 120)
+    }
     if (flow === 'vrl') {
       // 手指滑動停下來後，重新遮掉左緣被切到的那一行
       clearTimeout(clipTimer)
@@ -575,6 +584,8 @@
     const first = !lastSize
     lastSize = size
     if (first) return
+    // 這裡在畫面更新之前執行：雙欄先立刻對回同一頁，才不會閃一下三欄；完整重排等停下來再做
+    if (flow === 'cols' && book && anchor >= 0) book.scrollToOff(anchor)
     clearTimeout(resizeTimer)
     resizeTimer = window.setTimeout(relayout, 250)
   })
