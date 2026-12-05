@@ -575,9 +575,11 @@
       toggle()
     } else if (e.key === 'ArrowRight' && e.shiftKey) jump(30)
     else if (e.key === 'ArrowLeft' && e.shiftKey) jump(-15)
-    else if (e.key === 'PageDown' || (flow !== 'y' && e.key === (flow === 'vrl' ? 'ArrowLeft' : 'ArrowRight'))) page(1)
-    else if (e.key === 'PageUp' || (flow !== 'y' && e.key === (flow === 'vrl' ? 'ArrowRight' : 'ArrowLeft'))) page(-1)
+    // 左右鍵在每種版面都能翻頁；直排是由右往左翻，所以左鍵是下一頁
+    else if (e.key === 'PageDown' || e.key === (flow === 'vrl' ? 'ArrowLeft' : 'ArrowRight')) page(1)
+    else if (e.key === 'PageUp' || e.key === (flow === 'vrl' ? 'ArrowRight' : 'ArrowLeft')) page(-1)
     else return
+    e.preventDefault() // 不然瀏覽器自己也會捲一次
     markUser()
   }
 </script>

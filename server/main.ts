@@ -44,9 +44,26 @@ async function identity(c: Context<Env>): Promise<string | null> {
     if (!login) return null
   } else login = c.req.header('tailscale-user-login')
   if (!cfg.users) return cfg.defaultUser
-  if (!login) return cfg.defaultUser // 本機直接連（例如 Claude 在主機上讀 /api/now）
+  // 設了名單就一定要有登入名：沒帶身分的請求（例如同一個 Docker 網路裡的其他服務）一律拒絕
+  if (!login) return null
   return cfg.users[login.toLowerCase()] ?? null
 }
+// 只接受本站自己送出的修改請求：別的網站在你登入時偷送的請求一律擋下
+app.use('/api/*', async (c, next) => {
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    const site = c.req.header('sec-fetch-site')
+    if (site && site !== 'same-origin' && site !== 'none') return c.json({ error: 'cross-site' }, 403)
+  }
+  await next()
+})
+// 書裡的檔案（圖片、字型、樣式）不准當網頁執行：惡意 EPUB 夾帶的 html／svg 跑不了程式
+app.use('/api/*', async (c, next) => {
+  await next()
+  if (/^\/api\/(file|img|cover)\//.test(c.req.path)) {
+    c.header('X-Content-Type-Options', 'nosniff')
+    c.header('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src 'self'")
+  }
+})
 app.use('/api/*', async (c, next) => {
   const u = await identity(c)
   if (!u) return c.json({ error: 'forbidden', hint: '這個帳號還沒加進 tandem.yaml 的 users' }, 403)
