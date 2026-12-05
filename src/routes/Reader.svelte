@@ -39,7 +39,8 @@
   }
   function toggleSidebar() {
     prefs.sidebar = !prefs.sidebar
-    if (prefs.sidebar) sheet = ''
+    // 在固定側欄點過分頁（目錄／畫線／顯示）時 sheet 有值；不清掉的話，收起側欄後它會變成從下面拉出來
+    sheet = ''
     savePrefs()
   }
   function toggleDeck() {
