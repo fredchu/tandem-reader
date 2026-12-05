@@ -24,7 +24,28 @@
   let cue = $state(-1)
   let loading = $state(true)
   let sheet = $state<'' | 'toc' | 'marks' | 'view'>('')
-  let wide = $state(matchMedia('(min-width: 1080px)').matches)
+  let wideScreen = $state(matchMedia('(min-width: 1080px)').matches)
+  // 側欄固定在右邊＝寬螢幕而且沒收起來；收起來時目錄改成跟手機一樣從下面拉出來
+  const wide = $derived(wideScreen && prefs.sidebar)
+  // 電腦和 Android 的瀏覽器全螢幕；iPhone 不支援（fullscreenEnabled 為 false），按鈕就不出現
+  const canFull = !!document.fullscreenEnabled
+  let full = $state(!!document.fullscreenElement)
+  const syncFull = () => (full = !!document.fullscreenElement)
+  document.addEventListener('fullscreenchange', syncFull)
+  $effect(() => () => document.removeEventListener('fullscreenchange', syncFull))
+  function toggleFull() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+    else document.documentElement.requestFullscreen().catch(() => undefined)
+  }
+  function toggleSidebar() {
+    prefs.sidebar = !prefs.sidebar
+    if (prefs.sidebar) sheet = ''
+    savePrefs()
+  }
+  function toggleDeck() {
+    prefs.deck = !prefs.deck
+    savePrefs()
+  }
   let marks: Mark[] = $state([])
   let pins: { mark: Mark; top: number }[] = $state([])
   let tabY = $state(-1)
@@ -88,7 +109,7 @@
 
   onMount(async () => {
     const mq = matchMedia('(min-width: 1080px)')
-    mq.onchange = () => (wide = mq.matches)
+    mq.onchange = () => (wideScreen = mq.matches)
     try {
       const it = await getJson<Item & { redirect?: string }>(`/api/item/${id}`)
       if (it.redirect) return go(`/r/${it.redirect}`)
@@ -575,6 +596,7 @@
       toggle()
     } else if (e.key === 'ArrowRight' && e.shiftKey) jump(30)
     else if (e.key === 'ArrowLeft' && e.shiftKey) jump(-15)
+    else if ((e.key === 'f' || e.key === 'F') && canFull && !e.metaKey && !e.ctrlKey) toggleFull()
     // 左右鍵在每種版面都能翻頁；直排是由右往左翻，所以左鍵是下一頁
     else if (e.key === 'PageDown' || e.key === (flow === 'vrl' ? 'ArrowLeft' : 'ArrowRight')) page(1)
     else if (e.key === 'PageUp' || e.key === (flow === 'vrl' ? 'ArrowRight' : 'ArrowLeft')) page(-1)
@@ -606,6 +628,15 @@
       <span class="no cond">{catNo(id)}</span>
       <button class="ttl" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="打開目錄">{item?.title ?? '載入中'}</button>
       <span class="side cond" aria-label={`${side} 面`}>{side} 面</span>
+      <span class="tools">
+        <button onclick={toggleDeck} aria-pressed={!prefs.deck} aria-label={prefs.deck ? '收起播放器' : '顯示播放器'} title={prefs.deck ? '收起播放器' : '顯示播放器'}><Icon name="tape" size={19} /></button>
+        {#if wideScreen}
+          <button onclick={toggleSidebar} aria-pressed={!prefs.sidebar} aria-label={prefs.sidebar ? '收起側欄' : '顯示側欄'} title={prefs.sidebar ? '收起側欄' : '顯示側欄'}><Icon name="side" size={19} /></button>
+        {/if}
+        {#if canFull}
+          <button onclick={toggleFull} aria-pressed={full} aria-label={full ? '離開全螢幕' : '全螢幕'} title={full ? '離開全螢幕（F）' : '全螢幕（F）'}><Icon name={full ? 'min' : 'max'} size={19} /></button>
+        {/if}
+      </span>
     </div>
     <div class="row sub">
       <span class="by">{item?.author ? item.author + ' ／ ' : ''}{chTitle}</span>
@@ -689,7 +720,7 @@
     </div>
   {/if}
 
-  <footer class="deck">
+  <footer class="deck" hidden={!prefs.deck}>
     <div class="window">
       <span class="lbl">{side} 面{#if item?.kind === 'epub'} · 第 {ch + 1}／{chCount} 章{/if}</span>
       <Reels frac={overall} spinning={playing} />
@@ -879,6 +910,24 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .tools {
+    display: flex;
+    margin: -6px -10px -6px 0;
+  }
+  .tools button {
+    width: 40px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    color: var(--tape-dim);
+  }
+  .tools button[aria-pressed='true'] {
+    color: var(--tape-ink);
+    border-bottom: 2.5px solid currentColor;
+  }
+  .deck[hidden] {
+    display: none;
   }
   .side {
     font-weight: 700;

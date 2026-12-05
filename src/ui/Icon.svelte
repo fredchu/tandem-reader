@@ -48,6 +48,14 @@
     <path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2" />
   {:else if name === 'page'}
     <path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4" />
+  {:else if name === 'side'}
+    <path d="M3 5h18v14H3zM15 5v14" />
+  {:else if name === 'tape'}
+    <path d="M3 6h18v12H3z" /><circle cx="8.5" cy="11.5" r="2" /><circle cx="15.5" cy="11.5" r="2" /><path d="M8 18l1.5-3h5l1.5 3" />
+  {:else if name === 'max'}
+    <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+  {:else if name === 'min'}
+    <path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" />
   {:else if name === 'refresh'}
     <path d="M20 5v5h-5M4 19v-5h5" /><path d="M19 10a7.5 7.5 0 00-13.5-2M5 14a7.5 7.5 0 0013.5 2" />
   {/if}
