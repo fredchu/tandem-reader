@@ -15,6 +15,8 @@
   }
   const lights = THEMES.filter((t) => !t.dark)
   const darks = THEMES.filter((t) => t.dark)
+  // 從「照書本」開始調時，以常見的 0.75em 為起點
+  const gap = () => (prefs.spacing === 'book' ? 0.75 : prefs.spacing)
 </script>
 
 <div class="vp">
@@ -104,9 +106,9 @@
   <div class="opt">
     <span>左右留白</span>
     <div class="seg">
-      <button class:on={prefs.pad === 'narrow'} onclick={() => set('pad', 'narrow')}>窄</button>
-      <button class:on={prefs.pad === 'normal'} onclick={() => set('pad', 'normal')}>中</button>
-      <button class:on={prefs.pad === 'wide'} onclick={() => set('pad', 'wide')}>寬</button>
+      <button onclick={() => set('pad', Math.max(0, prefs.pad - 4))} aria-label="留白變窄">窄</button>
+      <b class="cond">{prefs.pad}</b>
+      <button onclick={() => set('pad', Math.min(96, prefs.pad + 4))} aria-label="留白變寬">寬</button>
     </div>
   </div>
   <div class="opt">
@@ -120,9 +122,10 @@
   <div class="opt">
     <span>段落間距</span>
     <div class="seg">
-      <button class:on={prefs.spacing === 'tight'} onclick={() => set('spacing', 'tight')}>緊</button>
+      <button onclick={() => set('spacing', Math.max(0, gap() - 0.25))} aria-label="段距變小">緊</button>
+      <b class="cond">{prefs.spacing === 'book' ? '書' : prefs.spacing.toFixed(2)}</b>
+      <button onclick={() => set('spacing', Math.min(3, gap() + 0.25))} aria-label="段距變大">鬆</button>
       <button class:on={prefs.spacing === 'book'} onclick={() => set('spacing', 'book')}>照書本</button>
-      <button class:on={prefs.spacing === 'loose'} onclick={() => set('spacing', 'loose')}>鬆</button>
     </div>
   </div>
   <div class="opt">

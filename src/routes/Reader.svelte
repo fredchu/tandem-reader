@@ -615,7 +615,7 @@
   data-bi={item?.bilingual ? prefs.bilingual : null}
   data-flow={flow}
   data-font={prefs.font}
-  data-spacing={prefs.spacing}
+  data-spacing={prefs.spacing === 'book' ? 'book' : 'set'}
   data-indent={prefs.indent}
   data-align={prefs.align}
   data-vertical={prefs.vertical}
@@ -1539,13 +1539,9 @@
   .deckapp[data-font='serif'] .bk :global(:is(p, div, span, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, a, em, strong, b, i, dd, dt)) {
     font-family: var(--serif) !important;
   }
-  .deckapp[data-spacing='tight'] .bk :global(p) {
+  .deckapp[data-spacing='set'] .bk :global(p) {
     margin-top: 0 !important;
-    margin-bottom: 0.25em !important;
-  }
-  .deckapp[data-spacing='loose'] .bk :global(p) {
-    margin-top: 0 !important;
-    margin-bottom: 1.25em !important;
+    margin-bottom: var(--pgap) !important;
   }
   .deckapp[data-indent='on'] .bk :global(p) {
     text-indent: 2em !important;

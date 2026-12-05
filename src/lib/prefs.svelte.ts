@@ -15,9 +15,9 @@ type Prefs = {
   fontSize: number
   lineHeight: number
   font: 'sans' | 'serif' | 'book'
-  pad: 'narrow' | 'normal' | 'wide'
+  pad: number // 左右留白，px
   measure: 'narrow' | 'normal' | 'wide'
-  spacing: 'book' | 'tight' | 'loose'
+  spacing: number | 'book' // 段落間距，em；book＝照書本
   indent: 'book' | 'on' | 'off'
   align: 'book' | 'justify' | 'start'
   layout: 'scroll' | 'columns'
@@ -37,7 +37,7 @@ const defaults: Prefs = {
   fontSize: 17,
   lineHeight: 1.85,
   font: 'sans',
-  pad: 'normal',
+  pad: 22,
   measure: 'normal',
   spacing: 'book',
   indent: 'book',
@@ -52,7 +52,12 @@ const defaults: Prefs = {
 }
 function load(): Prefs {
   try {
-    return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+    const p = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+    // 舊版存的是三段文字，換成對應的數字
+    if (typeof p.pad === 'string') p.pad = ({ narrow: 14, normal: 22, wide: 40 } as Record<string, number>)[p.pad] ?? 22
+    if (p.spacing === 'tight') p.spacing = 0.25
+    if (p.spacing === 'loose') p.spacing = 1.25
+    return p
   } catch {
     return { ...defaults }
   }
@@ -68,7 +73,6 @@ export function activeTheme(): Theme {
   if (prefs.theme !== 'system') return prefs.theme
   return dark.matches ? prefs.darkTheme : prefs.lightTheme
 }
-const PAD = { narrow: '14px', normal: '22px', wide: '40px' }
 const MEASURE = { narrow: '32em', normal: '40em', wide: '50em' }
 export function applyPrefs() {
   const d = document.documentElement
@@ -78,7 +82,8 @@ export function applyPrefs() {
   const s = d.style
   s.setProperty('--fs', prefs.fontSize + 'px')
   s.setProperty('--lh', String(prefs.lineHeight))
-  s.setProperty('--pad', PAD[prefs.pad])
+  s.setProperty('--pad', prefs.pad + 'px')
+  if (prefs.spacing !== 'book') s.setProperty('--pgap', prefs.spacing + 'em')
   s.setProperty('--measure', MEASURE[prefs.measure])
   const meta = document.querySelector('meta[name=theme-color]')
   meta?.setAttribute('content', prefs.eink ? '#000000' : THEMES.find((x) => x.id === t)!.frame)
