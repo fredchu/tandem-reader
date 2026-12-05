@@ -1,0 +1,461 @@
+import { Hono } from 'hono'
+import { accessEmail } from './access.ts'
+import type { Context } from 'hono'
+import { serve } from '@hono/node-server'
+import { createReadStream, statSync, readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs'
+import { Readable } from 'node:stream'
+import { createHash, randomUUID } from 'node:crypto'
+import { extname, join, resolve, posix } from 'node:path'
+import { loadConfig } from './config.ts'
+import { openDbs } from './db.ts'
+import { runScan, scanState, finalPairs, ensureCueMap } from './scan.ts'
+import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
+import { readMd, renderMd, imgFile } from './md.ts'
+import { parseVtt } from '../shared/text.ts'
+
+const cfg = loadConfig()
+const db = openDbs(cfg.dataDir)
+type Env = { Variables: { user: string } }
+const app = new Hono<Env>()
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.xhtml': 'application/xhtml+xml', '.htm': 'text/html', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+  '.otf': 'font/otf', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.vtt': 'text/vtt; charset=utf-8', '.webmanifest': 'application/manifest+json',
+  '.ico': 'image/x-icon',
+}
+const IMMUTABLE = 'public, max-age=31536000, immutable'
+
+type Ver = { id: string; kind: string; path: string; source: string; sourceLabel: string; category: string | null; title: string; author: string; lang: string; identifier: string; cover: string | null; added: number; meta: string }
+const getVer = (id: string) => db.catalog.prepare('select * from versions where id = ?').get(id) as Ver | undefined
+
+// ---------- 是誰在用 ----------
+// Tailscale 走一般埠：tailscale serve 會蓋上自己的 Tailscale-User-Login 標頭
+// Cloudflare 走 cfPort：只相信 Access 帶來的信箱。兩條路分開，就不能從一條路假冒另一條路的身分
+async function identity(c: Context<Env>): Promise<string | null> {
+  const port = (c.env as any)?.incoming?.socket?.localPort
+  const viaCf = cfg.cfPort != null && port === cfg.cfPort
+  let login: string | null | undefined
+  if (viaCf) {
+    // 對外埠：沒設驗簽資料就一律拒絕，不退回去信標頭
+    if (!cfg.accessTeam || !cfg.accessAud) return null
+    login = await accessEmail(c.req.header('cf-access-jwt-assertion'), cfg.accessTeam, cfg.accessAud)
+    if (!login) return null
+  } else login = c.req.header('tailscale-user-login')
+  if (!cfg.users) return cfg.defaultUser
+  if (!login) return cfg.defaultUser // 本機直接連（例如 Claude 在主機上讀 /api/now）
+  return cfg.users[login.toLowerCase()] ?? null
+}
+app.use('/api/*', async (c, next) => {
+  const u = await identity(c)
+  if (!u) return c.json({ error: 'forbidden', hint: '這個帳號還沒加進 tandem.yaml 的 users' }, 403)
+  c.set('user', u)
+  await next()
+})
+
+// ---------- 登入（選用：設了密碼才需要） ----------
+const token = cfg.password ? createHash('sha256').update('tandem:' + cfg.password).digest('hex') : null
+app.use('/api/*', async (c, next) => {
+  if (!token || c.req.path === '/api/login') return next()
+  const cookie = c.req.header('cookie') ?? ''
+  if (cookie.split(/;\s*/).includes(`tandem=${token}`)) return next()
+  return c.json({ error: 'login' }, 401)
+})
+app.post('/api/login', async (c) => {
+  const { password } = await c.req.json().catch(() => ({ password: '' }))
+  if (!token || password !== cfg.password) return c.json({ ok: false }, 403)
+  c.header('Set-Cookie', `tandem=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000; Secure`)
+  return c.json({ ok: true })
+})
+
+// ---------- 書目 ----------
+function pairMaps() {
+  const audioOf = new Map<string, string>()
+  const textOf = new Map<string, string>()
+  for (const p of finalPairs(db)) {
+    audioOf.set(p.text, p.audio)
+    textOf.set(p.audio, p.text)
+  }
+  return { audioOf, textOf }
+}
+function progressOf(user: string, id: string) {
+  const r = db.user.prepare('select pos, at from progress where user = ? and id = ?').get(user, id) as { pos: string; at: number } | undefined
+  return r ? { ...JSON.parse(r.pos), at: r.at } : null
+}
+
+app.get('/api/library', (c) => {
+  const { audioOf, textOf } = pairMaps()
+  const rows = db.catalog.prepare('select id, kind, title, author, lang, sourceLabel, category, added, cover, meta from versions').all() as Ver[]
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  const prog = new Map<string, { pos: any; at: number }>()
+  for (const p of db.user.prepare('select id, pos, at from progress where user = ?').all(c.get('user')) as { id: string; pos: string; at: number }[]) prog.set(p.id, { pos: JSON.parse(p.pos), at: p.at })
+  const items = []
+  for (const r of rows) {
+    if (r.kind === 'audio' && textOf.has(r.id)) continue
+    const m = JSON.parse(r.meta)
+    const aId = r.kind === 'audio' ? r.id : audioOf.get(r.id)
+    const a = aId ? byId.get(aId) : undefined
+    const am = a ? JSON.parse(a.meta) : null
+    const p = prog.get(r.id)
+    items.push({
+      id: r.id, kind: r.kind, title: r.title, author: r.author, lang: r.lang, source: r.sourceLabel, category: r.category,
+      added: r.added, cover: !!(r.cover || a?.cover), audio: a ? { id: a.id, duration: am.duration } : null,
+      book: r.kind === 'epub' || (r.kind === 'audio' && m.kind === 'book'),
+      bilingual: !!m.bilingual, imageBook: !!m.imageBook, chapters: m.chapters?.length ?? 1,
+      progress: p ? { ch: p.pos.ch ?? 0, all: p.pos.all ?? null, at: p.at } : null, simplified: !!m.simplified,
+    })
+  }
+  return c.json({ items, scan: scanState, now: Date.now() })
+})
+
+app.get('/api/status', (c) => c.json({ scan: scanState, count: (db.catalog.prepare('select count(*) n from versions').get() as { n: number }).n }))
+app.post('/api/rescan', (c) => {
+  runScan(cfg, db)
+  return c.json({ ok: true })
+})
+
+function itemDetail(user: string, id: string) {
+  const v = getVer(id)
+  if (!v) return null
+  const { audioOf, textOf } = pairMaps()
+  if (v.kind === 'audio' && textOf.has(v.id)) return { redirect: textOf.get(v.id) }
+  const m = JSON.parse(v.meta)
+  const aId = v.kind === 'audio' ? v.id : audioOf.get(v.id)
+  const a = aId ? getVer(aId) : undefined
+  let audio = null
+  if (a) {
+    const am = JSON.parse(a.meta)
+    const st = statSync(a.path)
+    const map = v.kind === 'audio' ? null : (db.catalog.prepare('select map, rate from cuemap where audio = ? and text = ?').get(a.id, v.id) as { map: string; rate: number } | undefined)
+    audio = {
+      id: a.id, title: a.title, duration: am.duration, cues: am.cues, lang: a.lang,
+      url: `/api/audio/${a.id}${extname(a.path)}?v=${st.size}-${Math.floor(st.mtimeMs)}`,
+      vtt: `/api/vtt/${a.id}`, cover: a.cover ? `/api/cover/${a.id}` : null,
+      cueMap: map ? JSON.parse(map.map) : null, alignRate: map?.rate ?? null,
+    }
+  }
+  const chapters = v.kind === 'epub' ? m.chapters.map((c: any) => ({ title: c.title, chars: c.chars })) : [{ title: v.title, chars: 0 }]
+  const lowAlign = audio && audio.alignRate !== null && audio.alignRate < 0.5
+  const succ = db.user.prepare('select old from successors where new = ?').all(v.id) as { old: string }[]
+  const settings = db.user.prepare('select json from settings where user = ? and id = ?').get(user, v.id) as { json: string } | undefined
+  return {
+    id: v.id, kind: lowAlign ? 'audio' : v.kind, realKind: v.kind, title: v.title, author: v.author, lang: v.lang, source: v.sourceLabel, category: v.category,
+    bilingual: !!m.bilingual, imageBook: !!m.imageBook, simplified: !!m.simplified, chapters, audio, cover: v.cover || a?.cover ? `/api/cover/${v.cover ? v.id : a!.id}` : null,
+    description: m.description ?? (a ? JSON.parse(a.meta).description : ''), sourceUrl: m.sourceUrl ?? null,
+    progress: progressOf(user, v.id) ?? succ.map((s) => progressOf(user, s.old)).find(Boolean) ?? null, movedFrom: succ.map((s) => s.old),
+    settings: settings ? JSON.parse(settings.json) : {},
+  }
+}
+app.get('/api/item/:id', (c) => {
+  const d = itemDetail(c.get('user'), c.req.param('id'))
+  if (!d) return c.json({ error: 'not found' }, 404)
+  return c.json(d)
+})
+
+// ---------- EPUB 內容 ----------
+const SCOPE = '.bk'
+app.get('/api/doc/:id/:n', async (c) => {
+  const v = getVer(c.req.param('id'))
+  if (!v || v.kind !== 'epub') return c.json({ error: 'not found' }, 404)
+  const m = JSON.parse(v.meta)
+  const n = Number(c.req.param('n'))
+  const ch = m.chapters[n]
+  if (!ch) return c.json({ error: 'no chapter' }, 404)
+  const buf = await readEntry(v.path, ch.href)
+  const hrefs: string[] = m.chapters.map((x: any) => x.href)
+  const doc = sanitizeDoc(buf?.toString('utf8') ?? '', ch.href, (p) => `/api/file/${v.id}/${encodePath(p)}`, (h) => {
+    const i = hrefs.indexOf(h)
+    return i < 0 ? null : i
+  })
+  const inline = doc.inline.map((css) => scopeCss(css, SCOPE, (u) => `/api/file/${v.id}/${encodePath(posix.join(posix.dirname(ch.href), u))}`)).join('\n')
+  c.header('Cache-Control', 'public, max-age=86400')
+  return c.json({ html: doc.html, styles: doc.styles.map((s) => `/api/css/${v.id}/${encodePath(s)}`), inline, bodyClass: doc.bodyClass })
+})
+const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
+
+app.get('/api/css/:id/*', async (c) => {
+  const v = getVer(c.req.param('id'))
+  if (!v) return c.text('', 404)
+  const p = decodeURIComponent(c.req.path.split('/').slice(4).join('/'))
+  const buf = await readEntry(v.path, p)
+  if (!buf) return c.text('', 404)
+  let css = buf.toString('utf8')
+  // @import 必須在最前面，包進範圍會失效：先展開（只展開一層）
+  const imports = [...css.matchAll(/@import\s+(?:url\()?['"]?([^'")]+)['"]?\)?[^;]*;/gi)]
+  for (const im of imports) {
+    const sub = await readEntry(v.path, posix.join(posix.dirname(p), im[1]))
+    css = css.replace(im[0], sub ? sub.toString('utf8') : '')
+  }
+  const out = scopeCss(css, SCOPE, (u) => `/api/file/${v.id}/${encodePath(posix.normalize(posix.join(posix.dirname(p), u)))}`)
+  c.header('Cache-Control', IMMUTABLE)
+  return c.body(out, 200, { 'Content-Type': 'text/css; charset=utf-8' })
+})
+
+app.get('/api/file/:id/*', async (c) => {
+  const v = getVer(c.req.param('id'))
+  if (!v) return c.text('', 404)
+  const p = decodeURIComponent(c.req.path.split('/').slice(4).join('/'))
+  const buf = await readEntry(v.path, p)
+  if (!buf) return c.text('', 404)
+  c.header('Cache-Control', IMMUTABLE)
+  return c.body(new Uint8Array(buf), 200, { 'Content-Type': MIME[extname(p).toLowerCase()] ?? 'application/octet-stream' })
+})
+
+app.get('/api/md/:id', (c) => {
+  const v = getVer(c.req.param('id'))
+  if (!v || v.kind !== 'md') return c.json({ error: 'not found' }, 404)
+  const doc = readMd(v.path)
+  c.header('Cache-Control', 'public, max-age=3600')
+  return c.json({ html: renderMd(doc.body, cfg.images) })
+})
+
+app.get('/api/img/:name', (c) => {
+  const f = imgFile(cfg.images, c.req.param('name'))
+  if (!f) return c.text('', 404)
+  c.header('Cache-Control', IMMUTABLE)
+  return c.body(new Uint8Array(readFileSync(f)), 200, { 'Content-Type': MIME[extname(f).toLowerCase()] ?? 'image/jpeg' })
+})
+
+app.get('/api/cover/:id', async (c) => {
+  const v = getVer(c.req.param('id'))
+  if (!v || !v.cover) return c.text('', 404)
+  c.header('Cache-Control', 'public, max-age=604800')
+  if (v.kind === 'epub') {
+    const buf = await readEntry(v.path, v.cover)
+    if (!buf) return c.text('', 404)
+    return c.body(new Uint8Array(buf), 200, { 'Content-Type': MIME[extname(v.cover).toLowerCase()] ?? 'image/jpeg' })
+  }
+  if (!existsSync(v.cover)) return c.text('', 404)
+  return c.body(new Uint8Array(readFileSync(v.cover)), 200, { 'Content-Type': MIME[extname(v.cover).toLowerCase()] ?? 'image/jpeg' })
+})
+
+// ---------- 聲音 ----------
+app.get('/api/vtt/:id', (c) => {
+  const v = getVer(c.req.param('id'))
+  if (!v || v.kind !== 'audio') return c.text('', 404)
+  c.header('Cache-Control', 'public, max-age=86400')
+  return c.body(readFileSync(JSON.parse(v.meta).vtt, 'utf8'), 200, { 'Content-Type': 'text/vtt; charset=utf-8' })
+})
+
+app.get('/api/audio/:file', (c) => {
+  const id = c.req.param('file').replace(/\.\w+$/, '')
+  const v = getVer(id)
+  if (!v || v.kind !== 'audio') return c.text('', 404)
+  return sendFile(c, v.path)
+})
+
+function sendFile(c: Context, path: string) {
+  const size = statSync(path).size
+  const type = MIME[extname(path).toLowerCase()] ?? 'application/octet-stream'
+  const range = c.req.header('range')
+  const headers: Record<string, string> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': IMMUTABLE }
+  if (range) {
+    const m = range.match(/bytes=(\d*)-(\d*)/)
+    let start = m?.[1] ? Number(m[1]) : NaN
+    let end = m?.[2] ? Number(m[2]) : size - 1
+    if (isNaN(start)) {
+      start = size - end
+      end = size - 1
+    }
+    end = Math.min(end, size - 1)
+    if (start > end || start >= size) return c.body(null, 416, { 'Content-Range': `bytes */${size}` })
+    const stream = Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream
+    return c.body(stream, 206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) })
+  }
+  return c.body(Readable.toWeb(createReadStream(path)) as ReadableStream, 200, { ...headers, 'Content-Length': String(size) })
+}
+
+// ---------- 進度：舊的蓋不掉新的；每本留最近 10 筆 ----------
+app.get('/api/progress/:id', (c) => c.json(progressOf(c.get('user'), c.req.param('id')) ?? {}))
+app.put('/api/progress/:id', async (c) => saveProgress(c))
+app.post('/api/progress/:id', async (c) => saveProgress(c))
+async function saveProgress(c: Context<Env>) {
+  const id = c.req.param('id')!
+  const user = c.get('user')
+  const body = await c.req.json().catch(() => null)
+  if (!body || typeof body.at !== 'number') return c.json({ error: 'bad' }, 400)
+  const cur = progressOf(user, id)
+  if (cur && cur.at > body.at) return c.json(cur, 409)
+  const { at, ...pos } = body
+  db.user.prepare('insert or replace into progress (user, id, pos, at) values (?, ?, ?, ?)').run(user, id, JSON.stringify(pos), at)
+  db.user.prepare('insert into progress_hist (user, id, pos, at) values (?, ?, ?, ?)').run(user, id, JSON.stringify(pos), at)
+  db.user
+    .prepare('delete from progress_hist where user = ? and id = ? and at not in (select at from progress_hist where user = ? and id = ? order by at desc limit 10)')
+    .run(user, id, user, id)
+  return c.json({ ok: true })
+}
+app.get('/api/progress/:id/history', (c) => {
+  const rows = db.user.prepare('select pos, at from progress_hist where user = ? and id = ? order by at desc').all(c.get('user'), c.req.param('id')) as { pos: string; at: number }[]
+  return c.json(rows.map((r) => ({ ...JSON.parse(r.pos), at: r.at })))
+})
+
+// ---------- 畫線與備註 ----------
+app.get('/api/marks/:id', (c) =>
+  c.json(db.user.prepare('select * from marks where user = ? and item = ? and deleted = 0 order by ch, start').all(c.get('user'), c.req.param('id'))),
+)
+app.post('/api/marks', async (c) => {
+  const b = await c.req.json()
+  const id = b.id ?? randomUUID()
+  const now = Date.now()
+  const user = c.get('user')
+  const own = db.user.prepare('select user from marks where id = ?').get(id) as { user: string } | undefined
+  if (own && own.user !== user) return c.json({ error: 'forbidden' }, 403)
+  db.user.prepare(`insert into marks (id, user, item, ch, start, end, quote, note, color, created, updated) values (@id, @user, @item, @ch, @start, @end, @quote, @note, @color, @now, @now)
+    on conflict(id) do update set note = excluded.note, color = excluded.color, updated = excluded.updated, deleted = 0`)
+    .run({ id, user, item: b.item, ch: b.ch, start: b.start, end: b.end, quote: b.quote ?? '', note: b.note ?? null, color: b.color ?? 'line', now })
+  return c.json({ id })
+})
+app.delete('/api/marks/:mid', (c) => {
+  db.user.prepare('update marks set deleted = 1, updated = ? where id = ? and user = ?').run(Date.now(), c.req.param('mid'), c.get('user'))
+  return c.json({ ok: true })
+})
+app.get('/api/marks', (c) => {
+  const limit = Math.min(Number(c.req.query('limit') ?? 50), 500)
+  const rows = db.user.prepare('select * from marks where user = ? and deleted = 0 order by updated desc limit ?').all(c.get('user'), limit) as any[]
+  return c.json(rows.map((r) => ({ ...r, title: getVer(r.item)?.title ?? '' })))
+})
+
+// ---------- 每本書的顯示設定 ----------
+app.get('/api/settings/:id', (c) => {
+  const r = db.user.prepare('select json from settings where user = ? and id = ?').get(c.get('user'), c.req.param('id')) as { json: string } | undefined
+  return c.json(r ? JSON.parse(r.json) : {})
+})
+app.put('/api/settings/:id', async (c) => {
+  const b = await c.req.json()
+  db.user.prepare('insert or replace into settings (user, id, json) values (?, ?, ?)').run(c.get('user'), c.req.param('id'), JSON.stringify(b))
+  return c.json({ ok: true })
+})
+
+// ---------- 配對頁 ----------
+app.get('/api/pairs', (c) => {
+  const manual = new Map<string, string | null>()
+  for (const r of db.user.prepare('select audio, text from pairs').all() as { audio: string; text: string | null }[]) manual.set(r.audio, r.text)
+  const auto = new Map<string, { text: string | null; how: string }>()
+  for (const r of db.catalog.prepare('select audio, text, how from autopairs').all() as { audio: string; text: string | null; how: string }[]) auto.set(r.audio, r)
+  const audios = db.catalog.prepare("select id, title, author, meta from versions where kind = 'audio' order by added desc").all() as Ver[]
+  const brief = (id: string | null) => {
+    if (!id) return null
+    const v = getVer(id)
+    return v ? { id: v.id, title: v.title, author: v.author, kind: v.kind, lang: v.lang, source: v.sourceLabel } : null
+  }
+  const rateOf = db.catalog.prepare('select rate from cuemap where audio = ? and text = ?')
+  const out = audios.map((a) => {
+    const am = JSON.parse(a.meta)
+    const man = manual.has(a.id)
+    const au = auto.get(a.id)
+    const text = man ? manual.get(a.id)! : au?.text ?? null
+    const pending = !man && au?.how.startsWith('pending:') ? au.how.slice(8).split(',').map(brief).filter(Boolean) : []
+    const rate = text ? ((rateOf.get(a.id, text) as { rate: number } | undefined)?.rate ?? null) : null
+    return { audio: { id: a.id, title: a.title, author: a.author, kind: am.kind, duration: am.duration }, text: brief(text), how: man ? (text ? 'manual' : 'unpaired') : au?.how?.startsWith('pending') ? 'pending' : au?.how ?? 'none', pending, rate }
+  })
+  return c.json(out)
+})
+app.post('/api/pairs', async (c) => {
+  const { audio, text } = await c.req.json()
+  db.user.prepare('insert or replace into pairs (audio, text) values (?, ?)').run(audio, text ?? null)
+  if (text) await ensureCueMap(db, audio, text)
+  return c.json({ ok: true })
+})
+app.delete('/api/pairs/:audio', (c) => {
+  db.user.prepare('delete from pairs where audio = ?').run(c.req.param('audio'))
+  return c.json({ ok: true })
+})
+app.get('/api/search', (c) => {
+  const q = `%${(c.req.query('q') ?? '').trim()}%`
+  const kind = c.req.query('kind')
+  const rows = db.catalog.prepare(`select id, kind, title, author, lang, sourceLabel from versions where (title like ? or author like ?) ${kind ? 'and kind = ?' : "and kind != 'audio'"} order by added desc limit 30`)
+    .all(...(kind ? [q, q, kind] : [q, q]))
+  return c.json(rows)
+})
+
+// ---------- 給 Claude：正在讀什麼 ----------
+async function chapterText(v: Ver, ch: number) {
+  if (v.kind === 'md') return docText(renderMd(readMd(v.path).body, null))
+  if (v.kind === 'audio') return parseVtt(readFileSync(JSON.parse(v.meta).vtt, 'utf8')).map((c) => c.text).join('\n')
+  const m = JSON.parse(v.meta)
+  const href = m.chapters[ch]?.href
+  if (!href) return ''
+  const buf = await readEntry(v.path, href)
+  return buf ? docText(buf.toString('utf8')) : ''
+}
+app.get('/api/now', async (c) => {
+  const n = Math.min(Number(c.req.query('recent') ?? 5), 20)
+  const user = c.get('user')
+  const rows = db.user.prepare('select id, pos, at from progress where user = ? order by at desc limit ?').all(user, n) as { id: string; pos: string; at: number }[]
+  const recent = []
+  for (const r of rows) {
+    const v = getVer(r.id)
+    if (!v) continue
+    const pos = JSON.parse(r.pos)
+    const m = JSON.parse(v.meta)
+    recent.push({ id: v.id, title: v.title, author: v.author, kind: v.kind, source: v.sourceLabel, chapter: pos.ch ?? 0, chapterTitle: m.chapters?.[pos.ch ?? 0]?.title ?? '', sec: pos.sec ?? null, at: new Date(r.at).toISOString(), pos })
+  }
+  let context = ''
+  if (recent[0]) {
+    const v = getVer(recent[0].id)!
+    const t = await chapterText(v, recent[0].chapter)
+    const p = recent[0].pos
+    let k = -1
+    if (p.ctx) {
+      const f = t.indexOf(String(p.ctx).slice(0, 12))
+      if (f >= 0) k = f
+    }
+    if (k < 0 && typeof p.frac === 'number') k = Math.floor(t.length * p.frac)
+    k = Math.max(0, k)
+    context = t.slice(Math.max(0, k - 800), k + 1500)
+  }
+  const marks = (db.user.prepare('select item, ch, quote, note, updated from marks where user = ? and deleted = 0 order by updated desc limit 20').all(user) as any[]).map((r) => ({
+    title: getVer(r.item)?.title ?? '', item: r.item, chapter: r.ch, quote: r.quote, note: r.note, at: new Date(r.updated).toISOString(),
+  }))
+  return c.json({ user, current: recent[0] ?? null, context, recent, marks, help: '用 /api/text/<id>?ch=<章> 取整章文字；/api/marks/<id> 取某本的畫線與備註' })
+})
+app.get('/api/text/:id', async (c) => {
+  const v = getVer(c.req.param('id'))
+  if (!v) return c.text('not found', 404)
+  return c.text(await chapterText(v, Number(c.req.query('ch') ?? 0)))
+})
+
+// ---------- 前端 ----------
+const dist = resolve(process.env.TANDEM_DIST ?? 'dist')
+app.get('*', (c) => {
+  let p = decodeURIComponent(c.req.path)
+  if (p.includes('..')) return c.text('', 400)
+  if (p === '/') p = '/index.html'
+  let f = join(dist, p)
+  if (!existsSync(f) || statSync(f).isDirectory()) f = join(dist, 'index.html')
+  if (!existsSync(f)) return c.text('前端還沒建置（npm run build）', 503)
+  const ext = extname(f)
+  const cache = p.startsWith('/assets/') ? IMMUTABLE : 'no-cache'
+  const headers: Record<string, string> = { 'Content-Type': MIME[ext] ?? 'application/octet-stream', 'Cache-Control': cache }
+  // 書的內容是別人寫的 HTML：只准跑本站自己的程式，書裡夾帶的程式碼就算漏網也跑不起來
+  if (ext === '.html') headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'"
+  return c.body(new Uint8Array(readFileSync(f)), 200, headers)
+})
+
+serve({ fetch: app.fetch, port: cfg.port, hostname: cfg.host }, (i) => console.log(`tandem listening on http://${cfg.host}:${i.port}`))
+if (cfg.cfPort) serve({ fetch: app.fetch, port: cfg.cfPort, hostname: cfg.host }, (i) => console.log(`tandem (cloudflare) listening on http://${cfg.host}:${i.port}`))
+
+// 開機先掃一次，之後每天固定時間掃
+// 每天把個人資料（進度、畫線、配對）備份一份，留最近 14 份
+async function backupUser() {
+  if (!cfg.backupDir) return
+  try {
+    mkdirSync(cfg.backupDir, { recursive: true })
+    const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
+    await db.user.backup(join(cfg.backupDir, `user-${day}.db`))
+    const old = readdirSync(cfg.backupDir).filter((f) => /^user-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().slice(0, -14)
+    for (const f of old) unlinkSync(join(cfg.backupDir, f))
+    console.log(`備份完成 user-${day}.db`)
+  } catch (e) {
+    console.error('備份失敗', e)
+  }
+}
+setTimeout(() => runScan(cfg, db), 500)
+setInterval(() => {
+  const d = new Date()
+  if (d.getHours() === cfg.scanHour && d.getMinutes() === 0 && !scanState.running) {
+    runScan(cfg, db)
+    backupUser()
+  }
+}, 60_000)

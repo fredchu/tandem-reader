@@ -1,0 +1,94 @@
+# Tandem 並讀
+
+Read an ebook and listen to its audiobook at the same time. Tandem shows the book in its original layout and highlights the passage being read aloud, in step with the audio. Self-hosted, works offline as a home-screen web app, and is happy on phones, desktops and e-ink readers.
+
+一邊讀電子書、一邊聽同一本書的有聲版。Tandem 用書本原本的排版顯示，聲音唸到哪，畫面就把那一段標上底色。自己架在家裡的電腦上，可以加到手機主畫面離線用，手機、電腦、電子紙閱讀器都能看。
+
+## Features ／ 功能
+
+- **Read along** — EPUB in its own layout, sentence-level highlight that follows the audio (WebVTT cues aligned to the book text). Bilingual EPUBs can show both languages, source only, or translation only.
+  **跟讀**：EPUB 原排版，聲音唸到哪就標到哪（用 VTT 字幕對齊書本文字）。中英對照書可切「對照／只中文／只英文」。
+- **One position for reading and listening** — stop listening, keep reading, press play: it picks up from what is on screen. Progress syncs across devices.
+  **讀和聽共用位置**：聽到一半改用讀的，按播放就從畫面上那段繼續；進度在各裝置之間同步。
+- **Offline** — save a book (with its audio) to the device; the service worker serves it, including byte-range audio for Safari.
+  **離線**：整本書連聲音存到手機，沒網路照樣讀和聽（Safari 要求的分段讀音檔也處理好了）。
+- **Highlights and notes**, per user. **畫線與備註**，每個人分開。
+- **Layouts** — vertical Chinese (vertical-rl) with clean page turns, two-column paging on wide screens, scrolling everywhere else.
+  **版面**：中文直排（翻頁不切半行）、寬螢幕雙欄左右翻、其他上下捲。
+- **Themes** — five themes (two light, three dark) plus "follow system", and an e-ink mode (pure black and white, no animation, page buttons).
+  **主題**：五個主題（兩淺三深）加「跟隨系統」，另有電子紙模式（純黑白、不動畫、翻頁鍵）。
+- **Typography options** — font size, line height, typeface, margins, line length, paragraph spacing, indent, alignment.
+  **排版選項**：字級、行高、字體、左右留白、一行最長、段距、首行縮排、對齊。
+- **Simplified → Traditional Chinese** display per book (OpenCC), downloaded only when needed.
+  **簡轉繁**：每本書可勾選，字典只在需要時下載。
+- **Markdown articles** (e.g. web clippings) with optional audio.
+  **Markdown 文章**（例如剪藏），有聲音的一樣能跟讀。
+- **Pairing** — audio ↔ book matched automatically (sidecar file, title, file name, then text probes); fix the rest by hand.
+  **配對**：有聲書與原文自動配對（說明檔、書名、檔名、內容比對），配不到的手動指定。
+- **A small JSON API for agents** — `/api/now` returns what you are reading or listening to right now, with surrounding text and your highlights.
+  **給 AI 助手的小介面**：`/api/now` 回傳你現在正在讀或聽的地方、前後文和畫線。
+
+## Run it ／ 執行
+
+Requirements: Node.js 22+.
+
+```sh
+npm ci
+npm run build
+TANDEM_LIBRARY=/path/to/epubs npm start   # http://127.0.0.1:8890
+```
+
+For more than one folder, audio, or articles, write `data/tandem.yaml` (see `deploy/tandem.example.yaml`):
+
+需要多個資料夾、有聲書或文章時，寫一份 `data/tandem.yaml`（範例見 `deploy/tandem.example.yaml`）：
+
+```yaml
+sources:
+  - { type: epub, path: /books/epub }
+  - { type: audio, path: /books/audio, kind: book }   # <name>.m4a + <name>.vtt (+ <name>.json)
+  - { type: md, path: /books/clippings }
+```
+
+Audio is a pair of files with the same name: an `.m4a` (or `.mp3`) and a `.vtt` transcript with timings. An optional `.json` sidecar can name the source book (`sourceRef.sha256`) for exact pairing.
+
+有聲書是同名的兩個檔：`.m4a`（或 `.mp3`）加一份帶時間的 `.vtt` 逐字稿。可另放 `.json` 說明檔指定原書（`sourceRef.sha256`），配對就不用猜。
+
+## Deploy ／ 部署
+
+`deploy/compose.yml` is an example: books on a NAS mounted read-only over SMB, personal data on the host, two entrances.
+
+`deploy/compose.yml` 是範例：書放在 NAS 用 SMB 唯讀掛載，個人資料放主機本機，兩個入口：
+
+| Port | Behind | Trusts |
+|---|---|---|
+| 8890 | `tailscale serve` | the `Tailscale-User-Login` header |
+| 8891 | Cloudflare Tunnel + Access | only a valid, signed `Cf-Access-Jwt-Assertion` (set `TANDEM_ACCESS_TEAM` and `TANDEM_ACCESS_AUD`) |
+
+Who may sign in, and whose data is whose, is the `users` map in `tandem.yaml` (login → user id). Anyone not listed is refused. Each user has their own progress, highlights and settings; books and pairings are shared.
+
+誰能登入、資料算誰的，看 `tandem.yaml` 的 `users` 對照表（登入名 → 使用者代號），不在名單上的一律擋下。每個人的進度、畫線、設定分開，書和配對共用。
+
+`user.db` is backed up daily to `TANDEM_BACKUP` (14 copies); `deploy/backup-to-nas.sh` copies the newest one elsewhere.
+
+`user.db` 每天備份到 `TANDEM_BACKUP`（留 14 份），`deploy/backup-to-nas.sh` 可以把最新一份推到別處。
+
+## Develop ／ 開發
+
+```sh
+npm run dev:server   # API on :8890 (set PORT=8891 to match vite.config.ts)
+npm run dev          # front end with hot reload
+npm run check        # svelte-check
+npm test             # node --test
+```
+
+Stack: Svelte 5 + Vite, Hono on Node, better-sqlite3, yauzl (EPUB files are read in place, chapter by chapter, never unpacked).
+
+技術：Svelte 5＋Vite、Node 上的 Hono、better-sqlite3、yauzl（EPUB 不解壓，要哪章讀哪章）。
+
+Design notes: `DESIGN.md`, `PRODUCT.md`. The logo (`public/brand/`) was generated with OpenAI Codex CLI.
+
+## License ／ 授權
+
+Apache-2.0. The test fixture `test/fixtures/lunyu-vertical.epub` contains public-domain text (the Analects).
+
+Apache-2.0。測試用的 `test/fixtures/lunyu-vertical.epub` 是公版的《論語》。

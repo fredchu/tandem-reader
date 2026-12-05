@@ -1,0 +1,17 @@
+# 放在資料夾 data/tandem.yaml
+# 書和有聲書的來源（容器裡的路徑）
+sources:
+  - { type: epub, path: /books/tandem/sources, label: 書 }
+  - { type: epub, path: /books/Non-Magezine, label: 書庫 }
+  - { type: audio, path: /books/tandem/bookcast/library-books, kind: book }
+  - { type: audio, path: /books/tandem/bookcast/library, kind: article }
+  - { type: md, path: /books/tandem/clippings, label: 剪藏 }
+
+# 誰可以看：登入名（Tailscale 帳號或 Access 信箱）→ 使用者代號。
+# 每個使用者的進度、畫線、設定各自分開；書和配對全家共用。
+# 不在名單上的帳號一律擋下。要分享給家人：加一行，再到 Access 名單加他的信箱。
+users:
+  you@example.com: me
+  # family@example.com: family
+
+scanHour: 3

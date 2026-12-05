@@ -1,0 +1,104 @@
+// 呼叫伺服器。斷線時進度先存手機，連上再補送。
+export class LoginNeeded extends Error {}
+
+// 最近一次取資料是不是從手機裡的快取拿的（＝連不到伺服器）
+export const conn = { cached: false }
+
+export async function getJson<T>(url: string): Promise<T> {
+  const r = await fetch(url, { credentials: 'same-origin' })
+  conn.cached = r.headers.get('x-tandem-cache') === '1'
+  if (r.status === 401) throw new LoginNeeded()
+  if (!r.ok) throw new HttpError(r.status, url)
+  return r.json()
+}
+
+export class HttpError extends Error {
+  constructor(
+    public status: number,
+    url: string,
+  ) {
+    super(`${status} ${url}`)
+  }
+}
+
+// 把錯誤翻成一句白話＋建議的下一步
+export function plainError(e: unknown): { text: string; kind: 'offline' | 'missing' | 'format' | 'server' } {
+  if (e instanceof HttpError) {
+    if (e.status === 404) return { kind: 'missing', text: '找不到這個檔案，可能被移走或改名了。' }
+    if (e.status === 415 || e.status === 422) return { kind: 'format', text: '這個檔案的格式讀不懂。' }
+    return { kind: 'server', text: `伺服器出了問題（代碼 ${e.status}），稍後再試。` }
+  }
+  if (e instanceof TypeError || !navigator.onLine) return { kind: 'offline', text: '連不到伺服器，可能沒有網路。' }
+  return { kind: 'format', text: '這個檔案讀到一半出錯，可能檔案本身有問題。' }
+}
+
+export async function send(method: string, url: string, body?: unknown) {
+  const r = await fetch(url, {
+    method,
+    credentials: 'same-origin',
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (r.status === 401) throw new LoginNeeded()
+  return r
+}
+
+export type Pos = { ch: number; off?: number; ctx?: string; cue?: number; sec?: number; frac?: number; at: number }
+
+const PENDING = 'tandem:pending'
+const LOCAL = 'tandem:pos:'
+
+export function localPos(id: string): Pos | null {
+  try {
+    return JSON.parse(localStorage.getItem(LOCAL + id) ?? 'null')
+  } catch {
+    return null
+  }
+}
+
+export function savePos(id: string, pos: Pos, push: boolean) {
+  localStorage.setItem(LOCAL + id, JSON.stringify(pos))
+  const pend = pending()
+  pend[id] = pos
+  localStorage.setItem(PENDING, JSON.stringify(pend))
+  if (push) flush()
+}
+
+function pending(): Record<string, Pos> {
+  try {
+    return JSON.parse(localStorage.getItem(PENDING) ?? '{}')
+  } catch {
+    return {}
+  }
+}
+
+let flushing = false
+export async function flush() {
+  if (flushing) return
+  flushing = true
+  try {
+    const pend = pending()
+    for (const [id, pos] of Object.entries(pend)) {
+      try {
+        const r = await send('PUT', `/api/progress/${id}`, pos)
+        if (r.ok || r.status === 409) {
+          const now = pending()
+          if (now[id]?.at === pos.at) delete now[id]
+          localStorage.setItem(PENDING, JSON.stringify(now))
+        }
+      } catch {
+        break
+      }
+    }
+  } finally {
+    flushing = false
+  }
+}
+
+// 切到背景時用 sendBeacon：頁面被收掉也送得出去
+export function beacon(id: string, pos: Pos) {
+  if (!navigator.sendBeacon) return
+  navigator.sendBeacon(`/api/progress/${id}`, new Blob([JSON.stringify(pos)], { type: 'application/json' }))
+}
+
+addEventListener('online', () => flush())

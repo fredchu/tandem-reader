@@ -1,0 +1,51 @@
+import { readFileSync, existsSync, mkdirSync } from 'node:fs'
+import { parse } from 'yaml'
+
+export type Source =
+  | { type: 'epub'; path: string; label?: string }
+  | { type: 'md'; path: string; label?: string }
+  | { type: 'audio'; path: string; label?: string; kind?: 'book' | 'article' }
+
+export type Config = {
+  dataDir: string
+  port: number
+  host: string
+  password: string | null
+  cfPort: number | null
+  accessTeam: string | null
+  accessAud: string | null
+  users: Record<string, string> | null
+  defaultUser: string
+  sources: Source[]
+  images: string | null
+  backupDir: string | null
+  scanHour: number
+}
+
+// 預設零設定：只要有 TANDEM_LIBRARY（放 EPUB 的資料夾）就能用
+export function loadConfig(): Config {
+  const dataDir = process.env.TANDEM_DATA ?? './data'
+  mkdirSync(dataDir, { recursive: true })
+  const file = process.env.TANDEM_CONFIG ?? `${dataDir}/tandem.yaml`
+  let y: Partial<Config> & { sources?: Source[] } = {}
+  if (existsSync(file)) y = parse(readFileSync(file, 'utf8')) ?? {}
+  const sources = y.sources ?? (process.env.TANDEM_LIBRARY ? [{ type: 'epub' as const, path: process.env.TANDEM_LIBRARY }] : [])
+  return {
+    dataDir,
+    port: Number(process.env.PORT ?? y.port ?? 8890),
+    host: process.env.HOST ?? y.host ?? '127.0.0.1',
+    password: process.env.TANDEM_PASSWORD ?? y.password ?? null,
+    // Cloudflare Tunnel 專用埠：這個埠只相信 Cloudflare Access 帶來的信箱
+    cfPort: process.env.TANDEM_CF_PORT ? Number(process.env.TANDEM_CF_PORT) : (y.cfPort ?? null),
+    // 對外埠要驗 Access 簽名：team 是 https://<名稱>.cloudflareaccess.com，aud 是 Access 應用程式的 AUD 標籤
+    accessTeam: (process.env.TANDEM_ACCESS_TEAM ?? y.accessTeam ?? '').replace(/\/$/, '') || null,
+    accessAud: process.env.TANDEM_ACCESS_AUD ?? y.accessAud ?? null,
+    // 帳號對照：Tailscale 登入名或 Access 信箱 → 使用者代號；沒設＝所有人都是 defaultUser
+    users: y.users ?? null,
+    defaultUser: y.defaultUser ?? 'me',
+    sources,
+    images: y.images ?? null,
+    backupDir: process.env.TANDEM_BACKUP ?? y.backupDir ?? null,
+    scanHour: Number(y.scanHour ?? 3),
+  }
+}

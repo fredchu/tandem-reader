@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:390px;height:844px;overflow:hidden}
+body{background:#0b0b0b;font-family:"Noto Sans TC",-apple-system,sans-serif;color:#fff}
+.hd{padding:52px 16px 8px;display:flex;justify-content:space-between;font-family:Oswald;font-weight:500;font-size:13px;letter-spacing:.14em;color:#8a8a8a}
+.hd b{color:#fff;font-weight:700}
+.rail{margin:0 0 0 0;height:58px;background:#1a1a1a;position:relative;display:flex;padding:0 6px;gap:4px;align-items:center}
+.rail::before,.rail::after{content:"";position:absolute;left:0;right:0;height:6px;background:repeating-linear-gradient(90deg,#0b0b0b 0 6px,transparent 6px 14px)}
+.rail::before{top:4px}.rail::after{bottom:4px}
+.fr{flex:1;height:30px;background:#2b2b2b;font-family:Oswald;font-size:12px;color:#8a8a8a;display:flex;align-items:center;justify-content:center}
+.fr.done{background:#3a3a3a;color:#fff}
+.fr.cur{background:#f26a1b;color:#0b0b0b;font-weight:700;position:relative}
+.fr.cur::after{content:"";position:absolute;top:-16px;left:50%;border:7px solid transparent;border-top:10px solid #f26a1b;transform:translateX(-50%)}
+.win{background:#fff;color:#111;margin:14px 10px 0;padding:20px 20px 4px;height:468px;overflow:hidden}
+.ch{font-family:Oswald;font-weight:700;font-size:12px;letter-spacing:.16em;color:#f26a1b}
+h1{font-size:22px;font-weight:700;margin:4px 0 2px}
+h2{font-size:14px;font-weight:500;color:#666;margin-bottom:14px}
+p{font-size:17px;line-height:1.85;margin-bottom:14px;text-align:justify}
+.now{box-shadow:-20px 0 0 -14px #f26a1b;background:#fff1e8}
+.mark{background:#e6e6e6}
+.bin{padding:14px 10px 0}
+.bin .t{font-family:Oswald;font-weight:500;font-size:12px;letter-spacing:.16em;color:#8a8a8a;margin-bottom:8px}
+.pins{display:flex;gap:8px}
+.pin{flex:1;border-top:2px solid #8a8a8a;padding-top:10px;position:relative}
+.pin::before{content:"";position:absolute;top:-5px;left:12px;width:8px;height:8px;border-radius:50%;background:#8a8a8a}
+.pin div{background:#1e1e1e;font-size:12px;line-height:1.5;padding:8px;height:62px;overflow:hidden;color:#ddd}
+.pin.n div{border-left:3px solid #f26a1b}
+.tr{position:absolute;left:0;right:0;bottom:0;padding:10px 16px 34px;display:flex;justify-content:space-between;align-items:center;font-family:Oswald;font-size:15px;letter-spacing:.08em}
+.tr .p{background:#f26a1b;color:#0b0b0b;font-weight:700;padding:8px 22px}
+</style></head><body>
+<div class="hd"><span><b>財富階梯</b> ・ 第 9 章</span><span>02:41:07 / 05:19:16</span></div>
+<div class="rail">
+  <span class="fr done">01</span><span class="fr done">02</span><span class="fr done">03</span><span class="fr done">04</span><span class="fr done">05</span><span class="fr done">06</span><span class="fr done">07</span><span class="fr done">08</span><span class="fr cur">09</span><span class="fr">10</span><span class="fr">11</span><span class="fr">12</span>
+</div>
+<div class="win">
+  <div class="ch">REEL 09</div>
+  <h1>第6階（1億美元以上）</h1>
+  <h2>傳承＝行動×財富</h2>
+  <p>1888年，一家法國報紙刊登了阿佛烈．諾貝爾的訃聞。<span class="mark">但有個問題：阿佛烈．諾貝爾仍健在，逝世的是他的長兄，報社搞了個烏龍。</span></p>
+  <p class="now">諾貝爾決心改變世人記得他的方式，1895年11月27日，他在巴黎秘密簽下他的最終遺囑。</p>
+  <p>一年後，他去世時，公眾急切地等待，想知道諾貝爾的龐大遺產將如何分配。</p>
+</div>
+<div class="bin">
+  <div class="t">掛針區 ・ 畫線 2 ・ 備註 1</div>
+  <div class="pins">
+    <div class="pin"><div>逝世的是他的長兄，報社搞了個烏龍。</div></div>
+    <div class="pin n"><div>假訃聞讓他改寫遺囑：想被怎麼記得？</div></div>
+    <div class="pin"><div>「賺更多錢」反而最不需要擔心</div></div>
+  </div>
+</div>
+<div class="tr"><span>◀ 15</span><span class="p">❚❚ PAUSE</span><span>30 ▶</span></div>
+</body></html>

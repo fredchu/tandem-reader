@@ -1,0 +1,9 @@
+node_modules
+dist
+dist-server
+data
+scratch
+.git
+.impeccable
+*.db
+.env

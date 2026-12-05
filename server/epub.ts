@@ -1,0 +1,313 @@
+import yauzl from 'yauzl'
+import { XMLParser } from 'fast-xml-parser'
+import { posix } from 'node:path'
+import { openSync, fstatSync, readSync, closeSync } from 'node:fs'
+import { Readable } from 'node:stream'
+
+// 讀 EPUB：只讀壓縮檔的目錄，要哪個檔才解哪個，不整本解壓。
+type Entry = yauzl.Entry
+type ZipIndex = { zip: yauzl.ZipFile; entries: Map<string, Entry> }
+
+const CACHE_MAX = 32
+const cache = new Map<string, Promise<ZipIndex>>()
+
+function openIndex(file: string): Promise<ZipIndex> {
+  const hit = cache.get(file)
+  if (hit) {
+    cache.delete(file)
+    cache.set(file, hit)
+    return hit
+  }
+  const p = new Promise<ZipIndex>((resolve, reject) => {
+    const onOpen = (err: Error | null, zip?: yauzl.ZipFile) => {
+      // 有些書檔尾多了幾個多餘位元組（註解長度寫 0、後面卻還有東西），一般閱讀器都容忍：當作檔案短一點再開一次
+      const m = err && /comment length\. Expected: (\d+)\. Found: (\d+)/i.exec(err.message)
+      if (m && tries < 3) {
+        tries++
+        trim += Number(m[1]) - Number(m[2])
+        return openTrimmed(file, trim, onOpen)
+      }
+      if (err || !zip) return reject(err)
+      const entries = new Map<string, Entry>()
+      zip.on('entry', (e: Entry) => {
+        entries.set(e.fileName, e)
+        zip.readEntry()
+      })
+      zip.on('end', () => resolve({ zip, entries }))
+      zip.on('error', reject)
+      zip.readEntry()
+    }
+    let tries = 0
+    let trim = 0
+    yauzl.open(file, { lazyEntries: true, autoClose: false }, onOpen)
+  })
+  p.catch(() => cache.delete(file))
+  cache.set(file, p)
+  while (cache.size > CACHE_MAX) {
+    const [k, v] = cache.entries().next().value!
+    cache.delete(k)
+    v.then((z) => z.zip.close()).catch(() => {})
+  }
+  return p
+}
+
+// 讀檔時把檔尾多出來的 trim 個位元組當作不存在
+function openTrimmed(file: string, trim: number, cb: (err: Error | null, zip?: yauzl.ZipFile) => void) {
+  let fd: number
+  let size: number
+  try {
+    fd = openSync(file, 'r')
+    size = fstatSync(fd).size - trim
+  } catch (e) {
+    return cb(e as Error)
+  }
+  class Trimmed extends yauzl.RandomAccessReader {
+    _readStreamForRange(start: number, end: number) {
+      const b = Buffer.alloc(Math.max(0, end - start))
+      readSync(fd, b, 0, b.length, start)
+      return Readable.from([b])
+    }
+    close(done: (err: Error | null) => void) {
+      closeSync(fd)
+      done(null)
+    }
+  }
+  yauzl.fromRandomAccessReader(new Trimmed(), size, { lazyEntries: true, autoClose: false }, cb)
+}
+
+export function forget(file: string) {
+  const p = cache.get(file)
+  cache.delete(file)
+  p?.then((z) => z.zip.close()).catch(() => {})
+}
+
+export async function readEntry(file: string, name: string): Promise<Buffer | null> {
+  const { zip, entries } = await openIndex(file)
+  const e = entries.get(name) ?? entries.get(decodeURIComponent(name))
+  if (!e) return null
+  return new Promise((resolve, reject) => {
+    zip.openReadStream(e, (err, s) => {
+      if (err || !s) return reject(err)
+      const chunks: Buffer[] = []
+      s.on('data', (c: Buffer) => chunks.push(c))
+      s.on('end', () => resolve(Buffer.concat(chunks)))
+      s.on('error', reject)
+    })
+  })
+}
+
+export async function listEntries(file: string) {
+  const { entries } = await openIndex(file)
+  return [...entries.values()].map((e) => ({ name: e.fileName, size: e.uncompressedSize }))
+}
+
+const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', removeNSPrefix: true, textNodeName: '#text' })
+const arr = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v])
+const text = (v: unknown): string => {
+  if (v == null) return ''
+  if (typeof v === 'string' || typeof v === 'number') return String(v)
+  if (Array.isArray(v)) return text(v[0])
+  if (typeof v === 'object') return text((v as Record<string, unknown>)['#text'])
+  return ''
+}
+
+export type Spine = { href: string; title: string }
+export type BookMeta = {
+  title: string
+  author: string
+  lang: string
+  identifier: string
+  cover: string | null
+  spine: Spine[]
+  opfDir: string
+}
+
+export async function readMeta(file: string): Promise<BookMeta> {
+  const container = await readEntry(file, 'META-INF/container.xml')
+  if (!container) throw new Error('no container.xml')
+  const c = xml.parse(container.toString('utf8'))
+  const opfPath: string = arr(c?.container?.rootfiles?.rootfile)[0]?.['full-path']
+  const opfBuf = await readEntry(file, opfPath)
+  if (!opfBuf) throw new Error('no opf')
+  const opf = xml.parse(opfBuf.toString('utf8')).package
+  const opfDir = posix.dirname(opfPath) === '.' ? '' : posix.dirname(opfPath)
+  const md = opf.metadata ?? {}
+  const items = new Map<string, { href: string; type: string; props: string }>()
+  for (const it of arr<Record<string, string>>(opf.manifest?.item)) {
+    items.set(it.id, { href: posix.join(opfDir, decodeURIComponent(it.href)), type: it['media-type'], props: it.properties ?? '' })
+  }
+  let cover: string | null = null
+  for (const it of items.values()) if (it.props.includes('cover-image')) cover = it.href
+  if (!cover) {
+    const metaCover = arr<Record<string, string>>(md.meta).find((m) => m.name === 'cover')
+    if (metaCover && items.get(metaCover.content)) cover = items.get(metaCover.content)!.href
+  }
+  if (!cover) for (const [id, it] of items) if (/cover/i.test(id) && it.type?.startsWith('image/')) cover = it.href
+  const spine: Spine[] = []
+  for (const ref of arr<Record<string, string>>(opf.spine?.itemref)) {
+    const it = items.get(ref.idref)
+    if (it && /html/.test(it.type)) spine.push({ href: it.href, title: '' })
+  }
+  // 目錄名稱：EPUB3 nav 或 EPUB2 ncx，對回 spine
+  const titles = new Map<string, string>()
+  const nav = [...items.values()].find((i) => i.props.includes('nav'))
+  try {
+    if (nav) {
+      const html = (await readEntry(file, nav.href))?.toString('utf8') ?? ''
+      const tocPart = html.match(/<nav[^>]*toc[^>]*>([\s\S]*?)<\/nav>/i)?.[1] ?? html
+      for (const m of tocPart.matchAll(/<a[^>]*href="([^"#]+)[^"]*"[^>]*>([\s\S]*?)<\/a>/gi)) {
+        const href = posix.join(posix.dirname(nav.href), decodeURIComponent(m[1]))
+        if (!titles.has(href)) titles.set(href, decodeEntities(m[2].replace(/<[^>]+>/g, '')).trim())
+      }
+    } else {
+      const ncx = [...items.values()].find((i) => i.type === 'application/x-dtbncx+xml')
+      if (ncx) {
+        const buf = await readEntry(file, ncx.href)
+        const doc = xml.parse(buf?.toString('utf8') ?? '')
+        const walk = (pts: unknown) => {
+          for (const p of arr<Record<string, any>>(pts as any)) {
+            const src = String(p.content?.src ?? '').split('#')[0]
+            const href = posix.join(posix.dirname(ncx.href), decodeURIComponent(src))
+            if (src && !titles.has(href)) titles.set(href, text(p.navLabel?.text).trim())
+            walk(p.navPoint)
+          }
+        }
+        walk(doc?.ncx?.navMap?.navPoint)
+      }
+    }
+  } catch {
+    // 目錄壞了就算了，章名留空
+  }
+  for (const s of spine) s.title = titles.get(s.href) ?? ''
+  const creator = arr(md.creator).map(text).filter(Boolean).join('、')
+  return {
+    title: text(arr(md.title)[0]).trim(),
+    author: creator,
+    lang: text(arr(md.language)[0]).trim(),
+    identifier: text(arr(md.identifier)[0]).trim(),
+    cover,
+    spine,
+    opfDir,
+  }
+}
+
+const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+export function decodeEntities(s: string) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) => {
+    if (e[0] === '#') return String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10))
+    return ENT[e.toLowerCase()] ?? m
+  })
+}
+
+// 書的內文：清掉 script、on* 屬性、javascript: 連結；資源網址改成伺服器網址；書內連結改成章節錨點
+export function sanitizeDoc(html: string, docHref: string, fileUrl: (p: string) => string, chapterOf: (href: string) => number | null) {
+  const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html
+  const styles: string[] = []
+  for (const m of html.matchAll(/<link[^>]+>/gi)) {
+    if (!/stylesheet/i.test(m[0])) continue
+    const href = m[0].match(/href="([^"]+)"/i)?.[1]
+    if (href) styles.push(posix.join(posix.dirname(docHref), decodeURIComponent(href)))
+  }
+  const inline = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1])
+  const bodyClass = html.match(/<body[^>]*class="([^"]*)"/i)?.[1] ?? ''
+  let out = body
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<(iframe|object|embed|form)[\s\S]*?(<\/\1>|\/>)/gi, '')
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src)\s*=\s*"\s*javascript:[^"]*"/gi, '$1="#"')
+  const dir = posix.dirname(docHref)
+  out = out.replace(/(\s)(src|xlink:href|href|poster)="([^"]*)"/gi, (m, sp: string, attr: string, val: string) => {
+    if (/^(https?:|mailto:|data:|#)/i.test(val)) {
+      if (val.startsWith('#')) return `${sp}${attr}="#${anchorId(docHref, val.slice(1))}"`
+      return m
+    }
+    const [p, frag] = val.split('#')
+    const abs = posix.normalize(posix.join(dir, decodeURIComponent(p)))
+    if (attr.toLowerCase() === 'href' && /\.x?html?$/i.test(abs)) {
+      const ch = chapterOf(abs)
+      if (ch == null) return `${sp}${attr}="#"`
+      return `${sp}href="#${frag ? anchorId(abs, frag) : 'ch-' + ch}" data-ch="${ch}"`
+    }
+    return `${sp}${attr}="${fileUrl(abs)}"`
+  })
+  out = out.replace(/\sid="([^"]+)"/gi, (_m, id: string) => ` id="${anchorId(docHref, id)}"`)
+  return { html: out, styles, inline, bodyClass }
+}
+
+export function anchorId(docHref: string, id: string) {
+  return 'a-' + Buffer.from(docHref).toString('base64url').slice(-10) + '-' + id.replace(/[^\w-]/g, '_')
+}
+
+// 書的樣式只管書：每個選擇器前面加範圍，html／body 換成範圍本身；@import 拿掉（由呼叫端展開）
+export function scopeCss(css: string, scope: string, urlOf: (p: string) => string): string {
+  css = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  // 舊版 EPUB 直排寫法，瀏覽器只認標準名稱
+  css = css.replace(/-(epub|webkit)-writing-mode\s*:/gi, 'writing-mode:')
+  css = css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, _q, u: string) => (/^(data:|https?:)/i.test(u) ? m : `url("${urlOf(u)}")`))
+  let out = ''
+  let i = 0
+  const n = css.length
+  const readBlock = (start: number) => {
+    let depth = 0
+    for (let j = start; j < n; j++) {
+      if (css[j] === '{') depth++
+      else if (css[j] === '}') {
+        depth--
+        if (depth === 0) return j
+      }
+    }
+    return n - 1
+  }
+  while (i < n) {
+    const open = css.indexOf('{', i)
+    const semi = css.indexOf(';', i)
+    if (open < 0) break
+    let head = css.slice(i, open).trim()
+    if (semi >= 0 && semi < open && head.startsWith('@')) {
+      // @import / @charset / @namespace：略過
+      i = semi + 1
+      continue
+    }
+    head = css.slice(i, open).trim()
+    const close = readBlock(open)
+    const inner = css.slice(open + 1, close)
+    if (head.startsWith('@media') || head.startsWith('@supports')) {
+      out += `${head}{${scopeCss(inner, scope, (u) => u)}}`
+    } else if (head.startsWith('@font-face') || head.startsWith('@keyframes') || head.startsWith('@page')) {
+      if (!head.startsWith('@page')) out += `${head}{${inner}}`
+    } else if (head.startsWith('@')) {
+      // 其他 @ 規則不碰
+    } else if (head) {
+      const sel = head
+        .split(',')
+        .map((s) => {
+          s = s.trim()
+          if (!s) return ''
+          if (/^(html|body|:root)\b/i.test(s)) return s.replace(/^(html\s*body|html|body|:root)/i, scope)
+          return `${scope} ${s}`
+        })
+        .filter(Boolean)
+        .join(',')
+      // 書常用固定寬高、絕對定位排版面，閱讀器自己管版面，拿掉會撐破欄寬的屬性
+      const body = inner.replace(/(^|;)\s*(position\s*:\s*(fixed|absolute)|width\s*:\s*\d{3,}px|height\s*:\s*100v?h?)[^;]*/gi, '$1')
+      out += `${sel}{${body}}`
+    }
+    i = close + 1
+  }
+  return out
+}
+
+// 純文字（伺服器粗對齊與給 Claude 看用）：跳過註腳編號；雙語書只留指定語言段落
+export function docText(html: string, opts: { only?: 'tgt' | 'src' } = {}) {
+  let body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html
+  body = body.replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+  body = body.replace(/<a[^>]*(doc-noteref|noteref)[^>]*>[\s\S]*?<\/a>/gi, '')
+  if (opts.only) {
+    const parts: string[] = []
+    // 直接找 class 帶 tgt／src 的元素；外層常包一層 div，不能先抓 div
+    const re = new RegExp(`<(\\w+)\\b[^>]*\\bclass="[^"]*\\b${opts.only}\\b[^"]*"[^>]*>([\\s\\S]*?)<\\/\\1>`, 'gi')
+    for (const m of body.matchAll(re)) parts.push(m[2])
+    body = parts.join('\n')
+  }
+  return decodeEntities(body.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|h[1-6]|li|div|blockquote|tr)>/gi, '\n').replace(/<[^>]+>/g, ''))
+}

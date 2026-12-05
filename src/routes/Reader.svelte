@@ -1,0 +1,1534 @@
+<script lang="ts">
+  import { onMount, onDestroy, tick } from 'svelte'
+  import { Book, getS2T, convertTree, type Item, type Mark } from '../reader/engine'
+  import { getJson, send, savePos, localPos, beacon, flush, conn, plainError, type Pos } from '../lib/api'
+  import { player, now, toast, go } from '../lib/session.svelte'
+  import { prefs, savePrefs } from '../lib/prefs.svelte'
+  import { catNo, stripes, fmtTime } from '../lib/catno'
+  import { isSaved, saveItem, isSaving, removeItem } from '../lib/offline'
+  import Icon from '../ui/Icon.svelte'
+  import Reels from '../ui/Reels.svelte'
+  import ViewPanel from '../ui/ViewPanel.svelte'
+
+  let { id }: { id: string } = $props()
+
+  let item = $state<Item | null>(null)
+  let err = $state('')
+  let errKind = $state('')
+  let host: HTMLElement
+  let root: HTMLElement
+  let styleHost: HTMLElement
+  let book = $state.raw<Book | null>(null)
+  let ch = $state(0)
+  let chFrac = $state(0)
+  let cue = $state(-1)
+  let loading = $state(true)
+  let sheet = $state<'' | 'toc' | 'marks' | 'view'>('')
+  let wide = $state(matchMedia('(min-width: 1080px)').matches)
+  let marks: Mark[] = $state([])
+  let pins: { mark: Mark; top: number }[] = $state([])
+  let tabY = $state(-1)
+  let tabH = $state(0)
+  let away = $state(false) // 正在唸的段落不在畫面上
+  let pending = $state(-1) // 停著時點了某段，問要不要從這裡唸
+  let sel = $state<{ start: number; end: number; quote: string } | null>(null)
+  let picked = $state<Mark | null>(null)
+  let editing = $state<{ mark: Mark | null; draft: { start: number; end: number; quote: string } | null; text: string } | null>(null)
+  let saving = $state(-1)
+  let offline = $state(false)
+  let simplified = $state(false)
+  let online = $state(navigator.onLine)
+  let flow = $state<'y' | 'cols' | 'vrl'>('y')
+  let bookVertical = $state(false)
+  let canColumns = $state(false)
+
+  const mine = $derived(!!item?.audio && now.id === id)
+  const playing = $derived(mine && (now.state === 'playing' || now.state === 'loading'))
+  const time = $derived(mine ? now.time : (item?.progress?.sec ?? 0))
+  const duration = $derived(item?.audio?.duration ?? 0)
+  const chCount = $derived(item ? (item.kind === 'epub' ? item.chapters.length : 1) : 1)
+  const totalChars = $derived(item ? item.chapters.reduce((s, c) => s + (c.chars || 0), 0) : 0)
+  const overall = $derived.by(() => {
+    if (!item) return 0
+    if (item.audio && duration && (mine || item.kind === 'audio')) return Math.min(1, time / duration)
+    if (item.kind !== 'epub' || !totalChars) return chFrac
+    let before = 0
+    for (let i = 0; i < ch; i++) before += item.chapters[i].chars || 0
+    return Math.min(1, (before + chFrac * (item.chapters[ch]?.chars || 0)) / totalChars)
+  })
+  const counter = $derived(String(Math.round(overall * 1000)).padStart(4, '0').slice(-4))
+  const side = $derived(overall < 0.5 ? 'A' : 'B')
+  // 狀態各有名字和記號（記號形狀見 .state 樣式），不只靠顏色
+  const stateKey = $derived.by(() => {
+    if (mine && now.state === 'playing') return 'playing'
+    if (saving >= 0) return 'saving'
+    if (!online) return offline ? 'offline' : 'nonet'
+    return mine ? now.state : 'idle'
+  })
+  const stateName = $derived(
+    ({
+      playing: '播放中',
+      saving: `存到手機 ${Math.max(0, saving)}%`,
+      offline: '離線・已存手機',
+      nonet: '沒有網路',
+      idle: item?.audio ? '待命' : offline ? '已存手機' : '閱讀中',
+      loading: '捲帶中',
+      paused: '暫停',
+      holding: '背景暫停',
+      error: '聲音讀不到',
+    } as Record<string, string>)[stateKey] ?? '',
+  )
+  const chTitle = $derived(item?.kind === 'epub' ? item.chapters[ch]?.title || `第 ${ch + 1} 段` : (item?.title ?? ''))
+  const lowAlign = $derived(item?.realKind !== item?.kind)
+
+  let userScrollUntil = 0
+  let userScrolledAt = 0
+  let lastPush = 0
+  let lastLocal = 0
+
+  onMount(async () => {
+    const mq = matchMedia('(min-width: 1080px)')
+    mq.onchange = () => (wide = mq.matches)
+    try {
+      const it = await getJson<Item & { redirect?: string }>(`/api/item/${id}`)
+      if (it.redirect) return go(`/r/${it.redirect}`)
+      item = it
+      offline = isSaved(id)
+      if (conn.cached) online = false // 書目是從手機快取拿的＝現在連不到伺服器
+      await tick()
+      book = new Book(it, host, root, styleHost)
+      await book.loadCues()
+      marks = book.marks = await getJson<Mark[]>(`/api/marks/${id}`).catch(() => [])
+      const pos = pickPos(it)
+      if (mine && player.time) {
+        await openAt(book.chapterOfCue(cueOf(player.time)), null)
+        follow(cueOf(player.time), true)
+      } else if (pos) {
+        const c = it.audio && pos.cue != null ? book.chapterOfCue(pos.cue) : (pos.ch ?? 0)
+        await openAt(c, pos)
+      } else await openAt(0, null)
+      // 簡體偵測要看原文：先照原樣載入，判斷完再決定要不要轉
+      // 字典 1 MB：只有伺服器判定是簡體、或這本手動打開轉換時才下載
+      simplified = it.simplified
+      if (it.settings.s2t ?? (prefs.s2t && simplified)) {
+        const f = await getS2T()
+        book.s2t = f
+        convertTree(root, f)
+        book.reindex()
+        pins = book.paintMarks()
+        if (cue >= 0) placeTab(book.highlight(cue))
+      }
+    } catch (e) {
+      const pe = plainError(e)
+      err = pe.text
+      errKind = pe.kind
+    } finally {
+      loading = false
+    }
+  })
+
+  function pickPos(it: Item): Pos | null {
+    const l = localPos(id)
+    const s = it.progress as Pos | null
+    if (l && s) return l.at >= s.at ? l : s
+    return l ?? s
+  }
+
+  function cueOf(t: number) {
+    const cues = book?.cues ?? []
+    let lo = 0
+    let hi = cues.length - 1
+    let ans = 0
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (cues[mid].start <= t) {
+        ans = mid
+        lo = mid + 1
+      } else hi = mid - 1
+    }
+    return ans
+  }
+
+  async function openAt(n: number, pos: Pos | null) {
+    if (!book) return
+    loading = true
+    const ok = await book.show(n)
+    loading = false
+    if (!ok || !root?.isConnected) return
+    ch = n
+    await applyFlow()
+    book.resetScroll()
+    pins = book.paintMarks()
+    tabY = -1
+    if (pos?.cue != null && book.hasCue(pos.cue)) {
+      cue = pos.cue
+      const r = book.highlight(cue)
+      if (r) book.scrollToRange(r, 'center', false)
+      placeTab(r)
+    } else if (pos?.off != null) {
+      book.scrollToOff(pos.off)
+    } else if (pos?.frac != null) {
+      book.frac = pos.frac
+    }
+    updateFrac()
+  }
+
+  // 決定這一章用哪種方向：直排（照書本或手動）＞雙欄（螢幕夠寬）＞上下捲
+  async function applyFlow() {
+    if (!book || !item) return
+    flow = book.flow = 'y'
+    await tick()
+    if (!root?.isConnected || !host) return // 已經離開這本書
+    const probe = root.querySelector('p') ?? root
+    bookVertical = /vertical/.test(getComputedStyle(root).writingMode) || /vertical/.test(getComputedStyle(probe).writingMode)
+    const v = prefs.vertical === 'on' || (prefs.vertical === 'book' && bookVertical)
+    canColumns = !v && host.clientWidth >= 820 && !item.imageBook && item.kind !== 'audio'
+    flow = book.flow = v ? 'vrl' : canColumns && prefs.layout === 'columns' ? 'cols' : 'y'
+    await tick()
+    book.vrlClip()
+  }
+
+  // 改了字級、版面等設定：記住讀到哪，重排後回到同一處
+  async function relayout() {
+    if (!book) return
+    const tp = book.topPos()
+    await applyFlow()
+    book.scrollToOff(tp.off)
+    pins = book.paintMarks()
+    placeTab(cue >= 0 ? book.cueRange(cue) : null)
+    updateFrac()
+  }
+
+  function placeTab(r: Range | null) {
+    if (!r || flow !== 'y') {
+      tabY = -1
+      return
+    }
+    const rects = r.getClientRects()
+    if (!rects.length) return
+    const top = rects[0].top - root.getBoundingClientRect().top
+    const bottom = rects[rects.length - 1].bottom - root.getBoundingClientRect().top
+    tabY = top
+    tabH = bottom - top
+  }
+
+  // 聲音走到第 i 段：換章、畫底色、跟著捲
+  async function follow(i: number, force = false) {
+    if (!book || (i === cue && !force)) return
+    cue = i
+    if (!book.hasCue(i) && item?.kind === 'epub') {
+      const c = book.chapterOfCue(i)
+      if (c !== ch && (Date.now() > userScrollUntil || force)) await openAt(c, null)
+    }
+    const r = book.highlight(i)
+    placeTab(r)
+    if (!r) return
+    const visible = document.visibilityState === 'visible'
+    if (visible && (force || Date.now() > userScrollUntil) && !book.inView(r)) {
+      book.scrollToRange(r, 'center', !prefs.eink)
+    } else if (visible && Date.now() <= userScrollUntil) {
+      away = !book.inView(r)
+    }
+  }
+
+  function updateFrac() {
+    if (book) chFrac = book.frac
+  }
+
+  function currentPos(): Pos {
+    const tp = book!.topPos()
+    const p: Pos & { all?: number } = { ch, off: tp.off, ctx: tp.ctx, frac: tp.frac, at: Date.now() }
+    if (item?.audio && playing) {
+      p.cue = cue >= 0 ? cue : undefined
+      p.sec = player.time
+    } else if (item?.audio) {
+      // 沒在播：讀到哪，聲音就記到哪，下次按播放從這裡唸
+      const r = cue >= 0 ? book!.cueRange(cue) : null
+      const i = r && book!.inView(r) ? cue : book!.topCue()
+      if (i >= 0) {
+        p.cue = i
+        p.sec = mine && i === cue ? player.time : book!.cues[i].start
+      }
+    }
+    p.all = overall
+    return p
+  }
+
+  function save(push: boolean) {
+    if (!book || !item) return
+    const p = currentPos()
+    savePos(id, p, push)
+    lastLocal = Date.now()
+    if (push) lastPush = Date.now()
+  }
+
+  // 只有使用者自己捲才算閱讀進度；程式捲動不算，免得蓋掉別台裝置的進度
+  const markUser = () => {
+    userScrollUntil = Date.now() + 6000
+    userScrolledAt = Date.now()
+    pending = -1
+  }
+  let scrollTimer = 0
+  let clipTimer = 0
+  function onScroll() {
+    updateFrac()
+    if (flow === 'vrl') {
+      // 手指滑動停下來後，重新遮掉左緣被切到的那一行
+      clearTimeout(clipTimer)
+      clipTimer = window.setTimeout(() => book?.vrlClip(), 140)
+    }
+    if (book && cue >= 0) {
+      const r = book.cueRange(cue)
+      away = !!r && playing && !book.inView(r)
+    }
+    if (Date.now() - userScrolledAt > 1500) return
+    clearTimeout(scrollTimer)
+    scrollTimer = window.setTimeout(() => {
+      if (!playing) save(true)
+    }, 900)
+  }
+
+  // ---------- 播放器 ----------
+  const unsubTime = (t: number) => {
+    now.time = t
+    if (!mine || !book) return
+    const i = cueOf(t)
+    if (i !== cue) follow(i)
+    if (Date.now() - lastLocal > 4000) save(Date.now() - lastPush > 20000)
+  }
+  function ensureMine() {
+    if (!item?.audio) return false
+    if (now.id !== id) {
+      player.load(item.audio.url, { title: item.title, artist: item.author, artwork: item.cover ?? undefined })
+      now.id = id
+      now.title = item.title
+      now.author = item.author
+      now.duration = item.audio.duration
+      // 從畫面上看到的那段開始：正在畫底色的段落還在畫面上就用它，不然用畫面頂端那段
+      const r = cue >= 0 ? book!.cueRange(cue) : null
+      const i = r && book!.inView(r) ? cue : book!.topCue()
+      const p = pickPos(item)
+      const start = i >= 0 ? (i === cue && p?.cue === cue && p.sec != null ? p.sec : book!.cues[i].start) : (p?.sec ?? 0)
+      player.seek(start)
+    }
+    player.onTime = unsubTime
+    player.keepAlive = prefs.keepAlive
+    return true
+  }
+  function toggle() {
+    if (!ensureMine()) return
+    if (!playing) {
+      userScrollUntil = 0
+      away = false
+    }
+    player.toggle()
+    if (!playing) save(true)
+  }
+  function jump(d: number) {
+    if (!ensureMine()) return
+    userScrollUntil = 0
+    player.jump(d)
+  }
+  function playCue(i: number) {
+    if (!ensureMine() || !book) return
+    pending = -1
+    userScrollUntil = 0
+    away = false
+    cue = -1
+    follow(i, true)
+    player.seek(book.cues[i].start, true)
+  }
+  function backToNow() {
+    if (!book || cue < 0) return
+    userScrollUntil = 0
+    away = false
+    follow(cue, true)
+  }
+  function playFromHere() {
+    if (!book) return
+    const r = host.getBoundingClientRect()
+    const i = book.cueAtPoint(r.left + r.width / 2, r.top + 40)
+    if (i >= 0) playCue(i)
+  }
+
+  // ---------- 點內文 ----------
+  async function onClick(e: MouseEvent) {
+    if (!book) return
+    const a = (e.target as Element).closest('a')
+    if (a) {
+      const target = a.getAttribute('data-ch')
+      const href = a.getAttribute('href') ?? ''
+      if (target != null) {
+        e.preventDefault()
+        const n = Number(target)
+        if (n !== ch) await openAt(n, null)
+        const el = href.length > 1 ? root.querySelector(`[id="${CSS.escape(href.slice(1))}"]`) : null
+        if (el) el.scrollIntoView({ block: 'start' })
+        save(true)
+        return
+      }
+      if (href.startsWith('#')) return
+      return
+    }
+    if (getSelection()?.isCollapsed === false) return
+    // 左右翻頁的版面：點兩側邊緣翻頁
+    if (flow !== 'y') {
+      const hr = host.getBoundingClientRect()
+      const edge = hr.width * 0.12
+      if (e.clientX < hr.left + edge) return page(flow === 'vrl' ? 1 : -1)
+      if (e.clientX > hr.right - edge) return page(flow === 'vrl' ? -1 : 1)
+    }
+    const m = book.markAtPoint(e.clientX, e.clientY)
+    if (m) {
+      picked = m
+      return
+    }
+    picked = null
+    if (!item?.audio) return
+    const i = book.cueAtPoint(e.clientX, e.clientY)
+    if (i < 0) return
+    if (playing) playCue(i)
+    else {
+      pending = i
+    }
+  }
+
+  // ---------- 畫線與備註 ----------
+  function onSelChange() {
+    sel = book?.selectionMark() ?? null
+    if (sel) picked = null
+  }
+  async function addMark(withNote: boolean) {
+    if (!sel || !book) return
+    const draft = sel
+    if (withNote) {
+      editing = { mark: null, draft, text: '' }
+      return
+    }
+    await createMark(draft, null)
+    getSelection()?.removeAllRanges()
+    sel = null
+  }
+  async function createMark(d: { start: number; end: number; quote: string }, note: string | null) {
+    const body = { item: id, ch, start: d.start, end: d.end, quote: d.quote, note, color: 'line' }
+    const r = await send('POST', '/api/marks', body).catch(() => null)
+    if (!r?.ok) return toast('畫線沒存到，檢查網路後再試一次')
+    const { id: mid } = await r.json()
+    marks = book!.marks = [...marks, { ...body, id: mid, updated: Date.now() } as Mark]
+    pins = book!.paintMarks()
+  }
+  async function saveNote() {
+    if (!editing || !book) return
+    const text = editing.text.trim()
+    if (editing.mark) {
+      const m = editing.mark
+      const r = await send('POST', '/api/marks', { ...m, note: text || null }).catch(() => null)
+      if (!r?.ok) return toast('備註沒存到，檢查網路後再試一次')
+      marks = book.marks = marks.map((x) => (x.id === m.id ? { ...x, note: text || null } : x))
+    } else if (editing.draft) {
+      await createMark(editing.draft, text || null)
+      getSelection()?.removeAllRanges()
+      sel = null
+    }
+    pins = book.paintMarks()
+    editing = null
+    picked = null
+  }
+  async function eraseMark(m: Mark) {
+    const r = await send('DELETE', `/api/marks/${m.id}`).catch(() => null)
+    if (!r?.ok) return toast('沒擦掉，檢查網路後再試一次')
+    marks = book!.marks = marks.filter((x) => x.id !== m.id)
+    pins = book!.paintMarks()
+    picked = null
+    editing = null
+  }
+  async function gotoMark(m: Mark) {
+    if (!wide) sheet = ''
+    if (m.ch !== ch) await openAt(m.ch, null)
+    book?.scrollToOff(m.start, !prefs.eink)
+    markUser()
+  }
+
+  // ---------- 章節、翻頁 ----------
+  async function gotoCh(n: number) {
+    if (n < 0 || n >= chCount) return
+    if (!wide) sheet = ''
+    markUser()
+    await openAt(n, null)
+    save(true)
+  }
+  async function page(d: number) {
+    if (!book) return
+    markUser()
+    // 翻到章尾再往後＝下一章；章首再往前＝上一章的最後一頁
+    if (d > 0 && book.frac > 0.995 && ch < chCount - 1) return gotoCh(ch + 1)
+    if (d < 0 && book.frac < 0.005 && ch > 0) {
+      await gotoCh(ch - 1)
+      book.frac = 1
+      return updateFrac()
+    }
+    book.page(d)
+  }
+
+  // ---------- 顯示設定 ----------
+  async function setS2T(v: boolean) {
+    if (!item || !book) return
+    item.settings = { ...item.settings, s2t: v }
+    await send('PUT', `/api/settings/${id}`, item.settings).catch(() => null)
+    const tp = book.topPos()
+    book.s2t = v ? await getS2T() : null
+    await openAt(ch, { ch, off: tp.off, at: 0 })
+  }
+  function setBi(m: 'both' | 'zh' | 'en') {
+    prefs.bilingual = m
+    savePrefs()
+    requestAnimationFrame(() => {
+      if (!book) return
+      pins = book.paintMarks()
+      placeTab(cue >= 0 ? book.cueRange(cue) : null)
+    })
+  }
+
+  async function toggleOffline() {
+    if (!item) return
+    if (offline) {
+      await removeItem(id)
+      offline = false
+      toast('已從手機移除')
+      return
+    }
+    saving = 0
+    try {
+      await saveItem(id, (d, t) => (saving = Math.round((d / t) * 100)))
+      offline = true
+      toast('已存到手機，沒網路也能讀和聽')
+    } catch (e) {
+      toast('存到手機失敗：' + (e as Error).message)
+    } finally {
+      saving = -1
+    }
+  }
+
+  // ---------- 前景／背景 ----------
+  async function onVis() {
+    if (document.visibilityState === 'hidden') {
+      if (book && item) {
+        const p = currentPos()
+        savePos(id, p, false)
+        beacon(id, p)
+      }
+      return
+    }
+    flush()
+    if (playing || !book || !item) return
+    // 回到前景：看別台裝置有沒有讀得更新
+    const s = await getJson<Pos>(`/api/progress/${id}`).catch(() => null)
+    const l = localPos(id)
+    if (s?.at && (!l || s.at > l.at + 1000)) {
+      item.progress = s
+      const c = item.audio && s.cue != null ? book.chapterOfCue(s.cue) : (s.ch ?? 0)
+      await openAt(c, s)
+      toast('跳到另一台裝置讀到的地方')
+    } else if (cue >= 0) {
+      const r = book.cueRange(cue)
+      placeTab(r)
+    }
+  }
+
+  const onOnline = () => (online = navigator.onLine)
+  // 左右翻頁的版面：滑鼠滾輪上下滾，改成左右移動
+  function onWheel(e: WheelEvent) {
+    markUser()
+    if (flow === 'y' || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+    e.preventDefault()
+    host.scrollLeft += flow === 'vrl' ? -e.deltaY : e.deltaY
+  }
+  let resizeTimer = 0
+  const onResize = () => {
+    clearTimeout(resizeTimer)
+    resizeTimer = window.setTimeout(relayout, 250)
+  }
+  onMount(() => {
+    host.addEventListener('wheel', onWheel, { passive: false })
+    addEventListener('resize', onResize)
+    document.addEventListener('visibilitychange', onVis)
+    document.addEventListener('selectionchange', onSelChange)
+    addEventListener('online', onOnline)
+    addEventListener('offline', onOnline)
+    addEventListener('pagehide', () => save(true))
+  })
+  onDestroy(() => {
+    removeEventListener('resize', onResize)
+    document.removeEventListener('visibilitychange', onVis)
+    document.removeEventListener('selectionchange', onSelChange)
+    removeEventListener('online', onOnline)
+    removeEventListener('offline', onOnline)
+    if (book && item) save(true)
+    if (player.onTime === unsubTime) player.onTime = (t) => (now.time = t)
+    book?.destroy()
+  })
+
+  function onKey(e: KeyboardEvent) {
+    if ((e.target as HTMLElement).closest('input,textarea')) return
+    if (e.key === ' ' && item?.audio) {
+      e.preventDefault()
+      toggle()
+    } else if (e.key === 'ArrowRight' && e.shiftKey) jump(30)
+    else if (e.key === 'ArrowLeft' && e.shiftKey) jump(-15)
+    else if (e.key === 'PageDown' || (flow !== 'y' && e.key === (flow === 'vrl' ? 'ArrowLeft' : 'ArrowRight'))) page(1)
+    else if (e.key === 'PageUp' || (flow !== 'y' && e.key === (flow === 'vrl' ? 'ArrowRight' : 'ArrowLeft'))) page(-1)
+    else return
+    markUser()
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div
+  class="deckapp"
+  class:wide
+  data-bi={item?.bilingual ? prefs.bilingual : null}
+  data-flow={flow}
+  data-font={prefs.font}
+  data-spacing={prefs.spacing}
+  data-indent={prefs.indent}
+  data-align={prefs.align}
+  data-vertical={prefs.vertical}
+>
+  <header class="spine">
+    <div class="stripes" aria-hidden="true">
+      {#each stripes(id) as c}<i style:background={c}></i>{/each}
+    </div>
+    <div class="row">
+      <button class="back" onclick={() => go('/')} aria-label="回書櫃"><Icon name="left" /></button>
+      <span class="no cond">{catNo(id)}</span>
+      <button class="ttl" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="打開目錄">{item?.title ?? '載入中'}</button>
+      <span class="side cond" aria-label={`${side} 面`}>{side} 面</span>
+    </div>
+    <div class="row sub">
+      <span class="by">{item?.author ? item.author + ' ／ ' : ''}{chTitle}</span>
+      <span class="counter cond" aria-label={`已讀 ${(overall * 100).toFixed(1)}%`}>
+        {#each counter as d}<b>{d}</b>{/each}
+      </span>
+    </div>
+  </header>
+
+  <main class="card" bind:this={host} onscroll={onScroll} ontouchmove={markUser} aria-busy={loading}>
+    {#if lowAlign && item?.audio}
+      <p class="notice" data-ui>原文和聲音對不太起來（{Math.round((item.audio.alignRate ?? 0) * 100)}%），先用逐字稿顯示。可到「配對」換一本原文。</p>
+    {/if}
+    {#if err}
+      <div class="notice err" data-ui role="alert">
+        <p>打不開這本。{err}</p>
+        <div class="erracts">
+          <button onclick={() => location.reload()}>重試</button>
+          <button onclick={() => go('/')}>回書櫃</button>
+          {#if errKind !== 'offline' && item?.audio}<button onclick={() => go('/pairs')}>到配對換一本原文</button>{/if}
+        </div>
+      </div>
+    {/if}
+    <div class="bkwrap" style:position="relative">
+      <div bind:this={styleHost} hidden></div>
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+      <div class="bk" bind:this={root} onclick={onClick}></div>
+      {#if tabY >= 0}
+        <span class="nowtab" style:transform={`translateY(${tabY}px)`} style:height={`${Math.max(tabH, 20)}px`} aria-hidden="true"></span>
+      {/if}
+      {#each pins as p (p.mark.id)}
+        <button class="pin cond" style:top={`${p.top}px`} onclick={() => (editing = { mark: p.mark, draft: null, text: p.mark.note ?? '' })} aria-label="看備註">註</button>
+      {/each}
+    </div>
+    {#if item && !loading && flow === 'y'}
+      <nav class="chend" data-ui>
+        {#if ch > 0}<button onclick={() => gotoCh(ch - 1)}><Icon name="left" size={16} /> 上一章</button>{:else}<span></span>{/if}
+        <span class="cond">{String(ch + 1).padStart(2, '0')} / {String(chCount).padStart(2, '0')}</span>
+        {#if ch < chCount - 1}<button onclick={() => gotoCh(ch + 1)}>下一章 <Icon name="right" size={16} /></button>{:else}<span class="end">全書完</span>{/if}
+      </nav>
+    {/if}
+  </main>
+
+  {#if prefs.eink || flow !== 'y'}
+    <div class="pager">
+      {#if flow === 'vrl'}
+        <button onclick={() => page(1)}><Icon name="left" size={18} /> 下一頁</button>
+        <button onclick={() => page(-1)}>上一頁 <Icon name="right" size={18} /></button>
+      {:else if flow === 'cols'}
+        <button onclick={() => page(-1)}><Icon name="left" size={18} /> 上一頁</button>
+        <button onclick={() => page(1)}>下一頁 <Icon name="right" size={18} /></button>
+      {:else}
+        <button onclick={() => page(-1)}><Icon name="up" size={18} /> 上一頁</button>
+        <button onclick={() => page(1)}>下一頁 <Icon name="down" size={18} /></button>
+      {/if}
+    </div>
+  {/if}
+
+  {#if pending >= 0 && !sel && !picked}
+    <div class="float">
+      <button onclick={() => playCue(pending)}><Icon name="play" size={14} /> 從這段開始唸</button>
+      <button onclick={() => (pending = -1)} aria-label="關閉"><Icon name="close" size={16} /></button>
+    </div>
+  {:else if away && cue >= 0}
+    <div class="float">
+      <button onclick={backToNow}><Icon name="target" size={16} /> 回到正在唸的地方</button>
+      <button onclick={playFromHere}><Icon name="play" size={14} /> 改從畫面這裡唸</button>
+    </div>
+  {/if}
+
+  {#if sel && !editing}
+    <div class="float tool">
+      <button onclick={() => addMark(false)}><Icon name="line" size={16} /> 畫線</button>
+      <button onclick={() => addMark(true)}><Icon name="note" size={16} /> 寫備註</button>
+    </div>
+  {:else if picked && !editing}
+    <div class="float tool">
+      <button onclick={() => (editing = { mark: picked, draft: null, text: picked!.note ?? '' })}><Icon name="note" size={16} /> {picked.note ? '改備註' : '寫備註'}</button>
+      <button onclick={() => eraseMark(picked!)}><Icon name="trash" size={16} /> 擦掉畫線</button>
+      <button onclick={() => (picked = null)} aria-label="關閉"><Icon name="close" size={16} /></button>
+    </div>
+  {/if}
+
+  <footer class="deck">
+    <div class="window">
+      <span class="lbl">{side} 面{#if item?.kind === 'epub'} · 第 {ch + 1}／{chCount} 章{/if}</span>
+      <Reels frac={overall} spinning={playing} />
+    </div>
+    <div class="time cond">
+      {#if item?.audio}
+        <b>{fmtTime(time)}</b>
+        <span class="state" data-state={stateKey}>{stateName}</span>
+        <span>{fmtTime(duration)}</span>
+      {:else}
+        <b>第 {ch + 1}／{chCount} 章</b>
+        <span class="state" data-state={stateKey}>{stateName}</span>
+        <span>{Math.round(overall * 100)}%</span>
+      {/if}
+    </div>
+    <div class="keys">
+      {#if item?.audio}
+        <button onclick={() => jump(-15)} aria-label="倒轉 15 秒"><Icon name="back" size={18} /><span class="cond">15</span></button>
+        <button class="play" onclick={toggle} aria-label={playing ? '暫停' : '播放'}>
+          <Icon name={playing ? 'pause' : 'play'} size={20} /><span>{playing ? '暫停' : '播放'}</span>
+        </button>
+        <button onclick={() => jump(30)} aria-label="快轉 30 秒"><span class="cond">30</span><Icon name="fwd" size={18} /></button>
+      {:else}
+        <button onclick={() => gotoCh(ch - 1)} disabled={ch === 0} aria-label="上一章"><Icon name="left" size={18} /><span>上一章</span></button>
+        <button class="mid" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')}><Icon name="list" size={18} /><span>目錄</span></button>
+        <button onclick={() => gotoCh(ch + 1)} disabled={ch >= chCount - 1} aria-label="下一章"><span>下一章</span><Icon name="right" size={18} /></button>
+      {/if}
+    </div>
+  </footer>
+
+  {#if sheet || wide}
+    <aside class="sheet" class:open={!!sheet} aria-label="目錄、畫線與顯示">
+      <div class="tabs">
+        <button class:on={sheet === 'toc' || (wide && !sheet)} onclick={() => (sheet = 'toc')}>目錄</button>
+        <button class:on={sheet === 'marks'} onclick={() => (sheet = 'marks')}>畫線 <span class="cond">{marks.length}</span></button>
+        <button class:on={sheet === 'view'} onclick={() => (sheet = 'view')}>顯示</button>
+        {#if !wide}<button class="x" onclick={() => (sheet = '')} aria-label="關閉"><Icon name="close" size={18} /></button>{/if}
+      </div>
+      <div class="sbody">
+        {#if sheet === 'marks'}
+          {#if !marks.length}
+            <p class="empty">還沒有畫線。選一段字，按「畫線」或「寫備註」。</p>
+          {/if}
+          {#each [...marks].sort((a, b) => a.ch - b.ch || a.start - b.start) as m (m.id)}
+            <button class="mk" onclick={() => gotoMark(m)}>
+              <span class="where">第 {m.ch + 1} 章</span>
+              <span class="q">{m.quote}</span>
+              {#if m.note}<span class="n">{m.note}</span>{/if}
+            </button>
+          {/each}
+        {:else if sheet === 'view'}
+          {#if item?.bilingual}
+            <div class="opt">
+              <span>中英對照</span>
+              <div class="seg">
+                {#each [['both', '對照'], ['zh', '只中文'], ['en', '只英文']] as [k, label]}
+                  <button class:on={prefs.bilingual === k} onclick={() => setBi(k as 'both')}>{label}</button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+          {#if item && (item.lang === 'zh' || item.lang === 'bi')}
+            <label class="opt">
+              <span>簡體轉成繁體顯示<small>{simplified ? '這本是簡體' : '只在偵測到簡體時轉'}</small></span>
+              <input type="checkbox" checked={item.settings.s2t ?? (prefs.s2t && simplified)} onchange={(e) => setS2T(e.currentTarget.checked)} />
+            </label>
+          {/if}
+          {#if item}
+            <div class="opt">
+              <span>存到手機<small>{offline ? '沒網路也能讀' : item.audio ? '連同有聲書一起存' : '存整本書'}</small></span>
+              <button class="btn" onclick={toggleOffline} disabled={saving >= 0}>
+                {#if saving >= 0}<span class="cond">{saving}%</span>{:else if offline}<Icon name="trash" size={16} /> 移除{:else}<Icon name="save" size={16} /> 存下來{/if}
+              </button>
+            </div>
+          {/if}
+          <ViewPanel {canColumns} zh={bookVertical || item?.lang === 'zh' || item?.lang === 'bi'} onlayout={relayout} />
+        {:else}
+          <ol class="toc">
+            {#each item?.kind === 'epub' ? item.chapters : [{ title: item?.title ?? '', chars: 0 }] as c, i}
+              {#if c.title || c.chars > 200}
+                <li>
+                  <button class:on={i === ch} onclick={() => gotoCh(i)}>
+                    <span class="cond">{String(i + 1).padStart(2, '0')}</span>{c.title || `第 ${i + 1} 段`}
+                  </button>
+                </li>
+              {/if}
+            {/each}
+          </ol>
+        {/if}
+      </div>
+    </aside>
+  {/if}
+
+  {#if editing}
+    <div class="editor" role="dialog" aria-label="備註">
+      <blockquote>{editing.mark?.quote ?? editing.draft?.quote}</blockquote>
+      <!-- svelte-ignore a11y_autofocus -->
+      <textarea bind:value={editing.text} rows="4" placeholder="寫下你的想法" autofocus></textarea>
+      <div class="erow">
+        {#if editing.mark}<button onclick={() => eraseMark(editing!.mark!)}><Icon name="trash" size={16} /> 擦掉</button>{/if}
+        <span></span>
+        <button onclick={() => (editing = null)}>取消</button>
+        <button class="primary" onclick={saveNote}>存備註</button>
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .deckapp {
+    height: 100dvh;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr);
+    background: var(--tape);
+    overflow: hidden;
+  }
+  .deckapp.wide {
+    grid-template-columns: minmax(0, 1fr) 340px;
+  }
+  .spine,
+  .card,
+  .deck,
+  .pager {
+    grid-column: 1;
+  }
+  .spine {
+    grid-row: 1;
+  }
+  .card {
+    grid-row: 2;
+  }
+  .pager {
+    grid-row: 3;
+  }
+  .deck {
+    grid-row: 4;
+  }
+  .spine {
+    position: relative;
+    padding: calc(var(--safe-t) + 14px) 16px 10px;
+    color: #fff;
+  }
+  .stripes {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: var(--safe-t);
+    height: 6px;
+    display: flex;
+  }
+  .stripes i {
+    flex: 1;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: 760px;
+    margin: 0 auto;
+  }
+  .sub {
+    margin-top: 6px;
+  }
+  .back {
+    width: 44px;
+    height: 44px;
+    margin: -6px 0 -6px -14px;
+    display: grid;
+    place-items: center;
+    color: var(--tape-ink);
+  }
+  .no {
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--tape-ink);
+  }
+  :global(:root[data-eink='true']) .no {
+    color: #fff;
+  }
+  .ttl {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    font-weight: 700;
+    font-size: 17px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .side {
+    font-weight: 700;
+    font-size: 14px;
+    border: 1.5px solid #fff;
+    padding: 1px 7px;
+  }
+  .by {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--tape-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .counter {
+    display: flex;
+    gap: 2px;
+  }
+  .counter b {
+    font-weight: 700;
+    font-size: 16px;
+    background: #fff;
+    color: var(--tape);
+    width: 15px;
+    text-align: center;
+    line-height: 1.25;
+  }
+
+  .card {
+    background: var(--card);
+    margin: 0 8px;
+    padding: 22px var(--pad) 40px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    position: relative;
+  }
+  .card > * {
+    max-width: var(--measure);
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .notice {
+    font-size: 14px;
+    color: var(--ink-2);
+    border: 1.5px solid var(--rule);
+    padding: 8px 10px;
+  }
+  .bk {
+    font-size: var(--fs);
+    line-height: var(--lh);
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+  .bk :global(p) {
+    margin: 0 0 0.85em;
+  }
+  .bk :global(img),
+  .bk :global(svg),
+  .bk :global(video) {
+    max-width: 100%;
+    height: auto;
+  }
+  .bk :global(h1),
+  .bk :global(h2),
+  .bk :global(h3) {
+    line-height: 1.35;
+    text-wrap: balance;
+    margin: 1.4em 0 0.6em;
+  }
+  .bk :global(table) {
+    border-collapse: collapse;
+    max-width: 100%;
+    display: block;
+    overflow-x: auto;
+  }
+  .bk :global(pre) {
+    white-space: pre-wrap;
+  }
+  .bk :global(blockquote) {
+    margin: 1em 0;
+    padding-left: 1em;
+    border-left: 1px solid var(--rule);
+    color: var(--ink-2);
+  }
+  /* 中英對照：英文段縮小變灰，讓中文為主 */
+  .deckapp[data-bi='both'] .bk :global(.src) {
+    color: var(--ink-3);
+    font-size: 0.86em;
+    line-height: 1.7;
+    margin-bottom: 0.3em;
+  }
+  .deckapp[data-bi='zh'] .bk :global(.src) {
+    display: none;
+  }
+  .deckapp[data-bi='en'] .bk :global(.tgt) {
+    display: none;
+  }
+  :global(::highlight(now)) {
+    background-color: var(--now-bg);
+  }
+  :global(::highlight(mark)) {
+    background-color: var(--mark-bg);
+  }
+  :global(::highlight(note)) {
+    text-decoration: underline 2px var(--blue);
+    text-underline-offset: 0.3em;
+  }
+  :global(:root[data-eink='true'] ::highlight(now)) {
+    text-decoration: underline 3px #000;
+    text-underline-offset: 0.25em;
+  }
+  :global(:root[data-eink='true'] ::highlight(mark)) {
+    text-decoration: underline 1.5px dashed #000;
+    text-underline-offset: 0.3em;
+  }
+  /* 正在唸的那段：左邊一條橘紅標籤，逐段跳格，略微超過再回正 */
+  .nowtab {
+    position: absolute;
+    left: -14px;
+    top: 0;
+    width: 4px;
+    background: var(--red);
+    transition:
+      transform 0.36s var(--jump),
+      height 0.2s ease-out;
+    pointer-events: none;
+  }
+  :global(:root[data-eink='true']) .nowtab {
+    width: 6px;
+    background: #000;
+  }
+  .pin {
+    position: absolute;
+    right: -18px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--card);
+    background: var(--blue);
+    padding: 3px 5px;
+    line-height: 1.2;
+  }
+  /* 看起來小，手指點的範圍放大到 44 × 44 */
+  .pin::after {
+    content: '';
+    position: absolute;
+    inset: -12px -10px;
+  }
+  .chend {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 32px;
+    padding-top: 14px;
+    border-top: 1.5px solid var(--rule);
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+  .chend button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--blue);
+    min-height: 44px;
+    padding: 8px 0;
+  }
+  .chend .cond {
+    font-weight: 700;
+  }
+  .chend .end {
+    color: var(--ink-3);
+  }
+
+  .pager {
+    display: flex;
+    margin: 0 8px;
+    border-top: 1.5px solid var(--rule);
+    background: var(--card);
+  }
+  .pager button {
+    flex: 1;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .pager button + button {
+    border-left: 1.5px solid var(--rule);
+  }
+  :global(:root[data-eink='true']) .pager {
+    border-top: 2px solid #000;
+  }
+
+  .float {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(184px + var(--safe-b));
+    display: flex;
+    gap: 2px;
+    z-index: 20;
+  }
+  .wide .float {
+    left: calc((100% - 340px) / 2);
+  }
+  .float button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--tape);
+    color: #fff;
+    font-size: 14px;
+    padding: 9px 13px;
+    border: 1.5px solid var(--tape-line);
+  }
+  .float.tool button:first-child {
+    border-color: var(--yellow);
+  }
+
+  .deck {
+    padding: 14px 16px calc(var(--safe-b) + 14px);
+    color: #fff;
+  }
+  .deck > * {
+    max-width: 560px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .window {
+    height: 58px;
+    border: 1.5px solid var(--tape-line);
+    position: relative;
+  }
+  .lbl {
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    color: var(--tape-dim);
+    position: absolute;
+    left: 0;
+    right: 0;
+    text-align: center;
+    top: 5px;
+    z-index: 1;
+  }
+  .time {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-weight: 500;
+    font-size: 15px;
+    margin: 10px auto 8px;
+    padding: 0 2px;
+    color: var(--tape-dim);
+  }
+  .time b {
+    color: #fff;
+    font-weight: 700;
+  }
+  .state {
+    font-family: var(--sans);
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  /* 狀態不只靠顏色：每種狀態一個不同形狀的小記號，不像任何按鈕；電子紙下照樣看得到 */
+  .state::before {
+    content: '';
+    width: 9px;
+    height: 9px;
+    flex: none;
+    border-radius: 50%;
+    border: 1.5px solid currentColor;
+  }
+  /* 播放中：兩個實心小捲盤 */
+  .state[data-state='playing']::before {
+    width: 6px;
+    height: 6px;
+    background: currentColor;
+    box-shadow: 9px 0 0 currentColor;
+    margin-right: 9px;
+  }
+  /* 暫停：空心捲盤中間一點 */
+  .state[data-state='paused']::before {
+    background: radial-gradient(currentColor 0 1.5px, transparent 2px);
+  }
+  /* 背景暫停：半圓 */
+  .state[data-state='holding']::before {
+    background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+  }
+  .state[data-state='loading']::before,
+  .state[data-state='saving']::before {
+    border-style: dashed;
+  }
+  /* 離線、沒網路：方框（加斜線＝沒網路） */
+  .state[data-state='offline']::before,
+  .state[data-state='nonet']::before {
+    border-radius: 0;
+  }
+  .state[data-state='nonet']::before {
+    background: linear-gradient(135deg, transparent 44%, currentColor 44% 56%, transparent 56%);
+  }
+  /* 讀不到：實心菱形 */
+  .state[data-state='error']::before {
+    border-radius: 0;
+    transform: rotate(45deg) scale(0.85);
+    background: currentColor;
+  }
+  .erracts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .erracts button {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1.5px solid var(--ink);
+    font-size: 14px;
+  }
+  .notice.err p {
+    margin: 0;
+  }
+  .keys {
+    display: flex;
+    gap: 8px;
+  }
+  .keys button {
+    flex: 1;
+    height: 44px;
+    border: 1.5px solid var(--tape-line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-weight: 700;
+    font-size: 15px;
+    color: #fff;
+  }
+  .keys .cond {
+    font-size: 17px;
+  }
+  .keys .play {
+    background: var(--red);
+    border-color: var(--red);
+    flex: 1.6;
+  }
+  .keys .play:active {
+    transform: translateY(1px);
+  }
+  :global(:root[data-eink='true']) .keys .play {
+    background: #fff;
+    color: #000;
+    border-color: #fff;
+  }
+
+  .sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 72dvh;
+    background: var(--card);
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    border-top: 6px solid var(--blue);
+    padding-bottom: var(--safe-b);
+  }
+  .wide .sheet {
+    position: static;
+    grid-column: 2;
+    grid-row: 1 / -1;
+    max-height: none;
+    border-top: 0;
+    border-left: 6px solid var(--blue);
+    padding-top: var(--safe-t);
+  }
+  .tabs {
+    display: flex;
+    border-bottom: 1.5px solid var(--rule);
+  }
+  .tabs button {
+    padding: 13px 14px 11px;
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--ink-3);
+    border-bottom: 3px solid transparent;
+  }
+  .tabs .on {
+    color: var(--ink);
+    border-bottom-color: var(--blue);
+  }
+  .tabs .x {
+    margin-left: auto;
+    padding: 12px 16px;
+  }
+  .sbody {
+    overflow-y: auto;
+    padding: 6px 0 20px;
+  }
+  .toc {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .toc button {
+    display: flex;
+    gap: 12px;
+    width: 100%;
+    text-align: left;
+    padding: 10px 18px;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .toc .cond {
+    color: var(--blue);
+    font-weight: 700;
+    min-width: 1.6em;
+  }
+  .toc .on {
+    background: var(--now-bg);
+    font-weight: 700;
+  }
+  .mk {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .mk .where {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--blue);
+  }
+  .mk .q {
+    display: block;
+    font-size: 15px;
+    line-height: 1.6;
+    background: linear-gradient(transparent 62%, var(--mark-bg) 62%);
+  }
+  .mk .n {
+    display: block;
+    margin-top: 4px;
+    font-size: 14px;
+    color: var(--blue);
+  }
+  .empty {
+    padding: 16px 18px;
+    color: var(--ink-2);
+    font-size: 15px;
+  }
+  .opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--rule);
+    font-size: 15px;
+  }
+  .opt small {
+    display: block;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .seg {
+    display: flex;
+    align-items: center;
+    border: 1.5px solid var(--ink);
+  }
+  .seg button {
+    min-height: 44px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  .seg button.on {
+    background: var(--ink);
+    color: var(--card);
+  }
+  .btn {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    border: 1.5px solid var(--ink);
+    padding: 7px 12px;
+    font-size: 14px;
+  }
+  .editor {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    background: var(--card);
+    border-top: 6px solid var(--blue);
+    padding: 16px 16px calc(16px + var(--safe-b));
+  }
+  .editor > * {
+    max-width: 640px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .editor blockquote {
+    margin-top: 0;
+    margin-bottom: 10px;
+    font-size: 14px;
+    color: var(--ink-2);
+    max-height: 5.6em;
+    overflow: hidden;
+    background: linear-gradient(transparent 62%, var(--mark-bg) 62%);
+  }
+  .editor textarea {
+    display: block;
+    width: 100%;
+    border: 1.5px solid var(--ink);
+    padding: 10px;
+    font-size: 16px;
+    line-height: 1.6;
+    resize: vertical;
+  }
+  .erow {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .erow span {
+    flex: 1;
+  }
+  .erow button {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    padding: 9px 14px;
+    font-size: 15px;
+  }
+  .erow .primary {
+    background: var(--blue);
+    color: #fff;
+  }
+  /* ---------- 雙欄：固定高度，往右長出新欄，一次翻兩欄 ---------- */
+  .deckapp[data-flow='cols'] .card,
+  .deckapp[data-flow='vrl'] .card {
+    overflow-x: auto;
+    overflow-y: hidden;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 22px;
+    scrollbar-width: thin;
+  }
+  .deckapp[data-flow='cols'] .card > *,
+  .deckapp[data-flow='vrl'] .card > * {
+    max-width: none;
+    margin-left: 0;
+    margin-right: 0;
+  }
+  .deckapp[data-flow='cols'] .bkwrap {
+    flex: 1;
+    min-height: 0;
+  }
+  .deckapp[data-flow='cols'] .bk {
+    height: 100%;
+    column-count: 2;
+    column-gap: 56px;
+    column-fill: auto;
+    column-rule: 1px solid var(--rule);
+  }
+  .deckapp[data-flow='cols'] .bk :global(img) {
+    max-height: 70vh;
+  }
+  /* ---------- 直排：整張卡改成由右往左 ---------- */
+  .deckapp[data-flow='vrl'] .card {
+    /* Safari：旁邊任何文字一變（例如計數器），直排捲動區就被重設回開頭；隔離後就不會 */
+    contain: size layout;
+    writing-mode: vertical-rl;
+    flex-direction: row;
+    padding: 24px var(--pad);
+  }
+  .deckapp[data-flow='vrl'] .bk :global(img) {
+    max-height: 100%;
+    max-width: none;
+    width: auto;
+  }
+  .deckapp[data-vertical='on'] .bk,
+  .deckapp[data-vertical='on'] .bk :global(*) {
+    writing-mode: vertical-rl !important;
+  }
+  .deckapp[data-vertical='off'] .bk,
+  .deckapp[data-vertical='off'] .bk :global(*) {
+    writing-mode: horizontal-tb !important;
+  }
+
+  /* ---------- 使用者的文字設定蓋過書本樣式 ---------- */
+  .bk :global(:is(p, li, blockquote, dd, dt)) {
+    line-height: var(--lh) !important;
+  }
+  .deckapp[data-font='sans'] .bk :global(:is(p, div, span, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, a, em, strong, b, i, dd, dt)) {
+    font-family: var(--sans) !important;
+  }
+  .deckapp[data-font='serif'] .bk :global(:is(p, div, span, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, a, em, strong, b, i, dd, dt)) {
+    font-family: var(--serif) !important;
+  }
+  .deckapp[data-spacing='tight'] .bk :global(p) {
+    margin-top: 0 !important;
+    margin-bottom: 0.25em !important;
+  }
+  .deckapp[data-spacing='loose'] .bk :global(p) {
+    margin-top: 0 !important;
+    margin-bottom: 1.25em !important;
+  }
+  .deckapp[data-indent='on'] .bk :global(p) {
+    text-indent: 2em !important;
+  }
+  .deckapp[data-indent='off'] .bk :global(p) {
+    text-indent: 0 !important;
+  }
+  /* 窄欄（手機）兩端對齊會把中文字距拉開：照書本時改靠左；雙欄與電子紙不受影響 */
+  .deckapp[data-flow='y'] .card {
+    container-type: inline-size;
+  }
+  @container (max-width: 34em) {
+    :global(:root:not([data-eink='true'])) .deckapp[data-align='book'] .bk :global(:is(p, li, blockquote, dd)) {
+      text-align: start !important;
+    }
+  }
+  .deckapp[data-align='justify'] .bk :global(p) {
+    text-align: justify !important;
+  }
+  .deckapp[data-align='start'] .bk :global(p) {
+    text-align: start !important;
+  }
+  /* 深色主題：書本常把字寫死成黑色，一律改成主題的字色 */
+  :global(:root:is([data-theme='night'], [data-theme='ink'], [data-theme='navy'])) .bk :global(:is(p, div, span, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, em, strong, b, i, dd, dt, section, figcaption)) {
+    color: var(--ink) !important;
+    background-color: transparent !important;
+    border-color: var(--rule) !important;
+  }
+  :global(:root:is([data-theme='night'], [data-theme='ink'], [data-theme='navy'])) .bk :global(a) {
+    color: var(--blue) !important;
+  }
+  :global(:root:is([data-theme='night'], [data-theme='ink'], [data-theme='navy'])) .bk :global(img) {
+    filter: brightness(0.85);
+  }
+  :global(:root[data-eink='true']) .bk :global(*) {
+    color: #000 !important;
+  }
+</style>
