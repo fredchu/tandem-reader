@@ -313,8 +313,10 @@ export class Book {
   pageStep() {
     const h = this.host
     if (this.flow === 'cols') {
-      const gap = parseFloat(getComputedStyle(this.root).columnGap) || 0
-      return this.root.clientWidth + gap
+      const cs = getComputedStyle(this.root)
+      const gap = parseFloat(cs.columnGap) || 0
+      // 欄是排在內距裡面的，翻一頁的寬度要扣掉內距
+      return this.root.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) + gap
     }
     return h.clientWidth - 40
   }

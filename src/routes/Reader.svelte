@@ -565,14 +565,22 @@
     e.preventDefault()
     host.scrollLeft += flow === 'vrl' ? -e.deltaY : e.deltaY
   }
+  // 看內文卡本身的大小，不看視窗：收起／打開側欄或播放器、切全螢幕時視窗沒變，卡片卻變了，
+  // 只看視窗的話雙欄的翻頁寬度會停在舊值，畫面就卡在兩頁中間，看起來像三欄
   let resizeTimer = 0
-  const onResize = () => {
+  let lastSize = ''
+  const sizeWatch = new ResizeObserver(() => {
+    const size = `${host.clientWidth}x${host.clientHeight}`
+    if (size === lastSize) return
+    const first = !lastSize
+    lastSize = size
+    if (first) return
     clearTimeout(resizeTimer)
     resizeTimer = window.setTimeout(relayout, 250)
-  }
+  })
   onMount(() => {
     host.addEventListener('wheel', onWheel, { passive: false })
-    addEventListener('resize', onResize)
+    sizeWatch.observe(host)
     document.addEventListener('visibilitychange', onVis)
     document.addEventListener('selectionchange', onSelChange)
     addEventListener('online', onOnline)
@@ -580,7 +588,7 @@
     addEventListener('pagehide', () => save(true))
   })
   onDestroy(() => {
-    removeEventListener('resize', onResize)
+    sizeWatch.disconnect()
     document.removeEventListener('visibilitychange', onVis)
     document.removeEventListener('selectionchange', onSelChange)
     removeEventListener('online', onOnline)
@@ -1498,6 +1506,9 @@
     min-height: 0;
   }
   .deckapp[data-flow='cols'] .bk {
+    /* 書本自己的樣式常給 body 加左右內距；雙欄時左右留白由卡片負責，不然每翻一頁就偏一點，露出第三欄 */
+    padding-left: 0 !important;
+    padding-right: 0 !important;
     height: 100%;
     column-count: 2;
     column-gap: 56px;
