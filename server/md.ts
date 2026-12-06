@@ -17,7 +17,7 @@ export function readMd(path: string): MdDoc {
   return { fm, body: raw.slice(m[0].length) }
 }
 
-// 圖片在地化：Pro 同步時把遠端圖片抓成一份，map.json 記「原網址 → 檔名」
+// 圖片在地化（選用）：md 來源設 images 資料夾時，map.json 記「原網址 → 檔名」，文章裡的遠端圖片改讀這份本機檔
 let imgMap: Record<string, string> = {}
 let imgMapAt = 0
 export function imageMap(dir: string | null) {
@@ -47,7 +47,10 @@ export function renderMd(body: string, imgDir: string | null) {
   let html = marked.parse(src) as string
   html = html
     .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '')
+    .replace(/<(iframe|object|embed|form)[\s\S]*?(<\/\1>|\/>)/gi, '')
+    .replace(/<\/?(script|form|meta|base|iframe|object|embed)\b[^>]*>/gi, '')
+    .replace(/[\s/]on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src|action|formaction)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]*)/gi, '$1="#"')
     .replace(/<img([^>]*?)src="([^"]+)"([^>]*)>/gi, (_m, a: string, url: string, b: string) => {
       const u = url.replace(/&amp;/g, '&')
       const local = map[u]

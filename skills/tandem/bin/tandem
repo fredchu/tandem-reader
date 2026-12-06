@@ -15,7 +15,14 @@ config=${XDG_CONFIG_HOME:-$HOME/.config}/tandem/agent.env
 if [ -r "$config" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in ''|'#'*|*=*) ;; *) continue ;; esac
+    line=${line%"$(printf '\r')"}
     key=${line%%=*}; value=${line#*=}
+    # 有引號：只取到收尾引號為止；沒引號：去掉行尾註解（空白加 #）與尾端空白
+    case $value in
+      \"*) rest=${value#\"}; value=\"${rest%%\"*}\" ;;
+      \'*) rest=${value#\'}; value=\'${rest%%\'*}\' ;;
+      *) value=${value%%[[:space:]]#*}; value=${value%"${value##*[![:space:]]}"} ;;
+    esac
     case $value in \"*\") value=${value#\"}; value=${value%\"} ;; \'*\') value=${value#\'}; value=${value%\'} ;; esac
     case $key in
       TANDEM_URL) [ "$url_set" = x ] || TANDEM_URL=$value ;;
@@ -107,8 +114,10 @@ if [ "$status" = 401 ] && [ "${TANDEM_PASSWORD+x}" = x ]; then
   printf '{"password":"%s"}' "$escaped" > "$work/login"
   request "$TANDEM_URL/api/login" -H 'Content-Type: application/json' --data-binary @"$work/login"
   case $status in
-    2??) request "$TANDEM_URL$path" "$@" ;;
-    401|403) fail 3 'Login failed; set TANDEM_PASSWORD' '登入失敗；請設定 TANDEM_PASSWORD' ;;
+    2??) request "$TANDEM_URL$path" "$@"
+         [ "$status" = 401 ] && fail 3 'Logged in, but the server ignored the login cookie (a Secure cookie over plain http?); use the https address or http://127.0.0.1' '登入成功，但伺服器不認登入憑證（可能是用 http 連到要求 https 的伺服器）；請改用 https 網址或 http://127.0.0.1' ;;
+    401|403) fail 3 'Login failed; check TANDEM_PASSWORD' '登入失敗；請檢查 TANDEM_PASSWORD' ;;
+    429) fail 3 'Too many wrong passwords; wait a minute' '密碼錯太多次；請等一分鐘' ;;
   esac
 fi
 case $status in

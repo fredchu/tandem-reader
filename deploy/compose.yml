@@ -1,7 +1,9 @@
 # 範例部署：書放在 NAS（SMB 唯讀掛載），個人資料放主機本機
 # 兩個入口：
-#   8890 → 給 tailscale serve（認 Tailscale 登入名）
-#   8891 → 給 Cloudflare Tunnel（只認 Access 簽名通行證），不對主機開放
+#   8890 → 給 tailscale serve（認 Tailscale 登入名）。只綁 127.0.0.1：能連到這個埠的程式都能自稱任何人
+#   8891 → 給 Cloudflare Tunnel（只認 Access 簽名通行證），不對主機開放；
+#          cloudflared 在別的 compose 專案時，另寫 compose.override.yml 加入它的網路（不進 git）
+# 第一次啟動前先 mkdir data（容器用 uid 1000 執行，讓 Docker 自動建會變成 root 的）
 services:
   tandem:
     build: ..
@@ -10,6 +12,7 @@ services:
     restart: unless-stopped
     environment:
       TANDEM_CF_PORT: "8891"
+      TZ: ${TZ:-UTC}                # 每天掃描與備份的時間用這個時區
       TANDEM_BACKUP: /data/backup   # 主機排程再把這裡的檔推到 NAS（見 deploy/backup-to-nas.sh）
       TANDEM_ACCESS_TEAM: ${TANDEM_ACCESS_TEAM:-}
       TANDEM_ACCESS_AUD: ${TANDEM_ACCESS_AUD:-}
@@ -18,14 +21,8 @@ services:
     volumes:
       - ./data:/data
       - books:/books:ro
-    networks: [deploy]
     mem_limit: 512m
     cpus: 1.5
-
-networks:
-  deploy:
-    name: deploy_default
-    external: true
 
 volumes:
   books:

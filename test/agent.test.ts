@@ -218,6 +218,26 @@ test('password login saves a private cookie and retries only with a password', a
     assert.equal(result.code, 3, result.stderr)
     assert.match(result.stderr, /TANDEM_PASSWORD/)
   }
+  // The login cookie must not be a hash of the password alone.
+  const login = await fetch(`${protectedUrl}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'pw' }) })
+  const setCookie = login.headers.get('set-cookie') ?? ''
+  const { createHash } = await import('node:crypto')
+  assert.ok(!setCookie.includes(createHash('sha256').update('tandem:pw').digest('hex')))
+  assert.doesNotMatch(setCookie, /Secure/, 'plain http login must not set Secure')
+  // Ten wrong passwords in a minute lock login, even for the right one.
+  for (let i = 0; i < 10; i++) await fetch(`${protectedUrl}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"no"}' })
+  const locked = await fetch(`${protectedUrl}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"pw"}' })
+  assert.equal(locked.status, 429)
+})
+
+test('server refuses cross-site writes, bad input and executable book files', async () => {
+  const evil = await fetch(`${url}/api/marks`, { method: 'POST', headers: { 'Content-Type': 'text/plain', Origin: 'https://evil.example' }, body: '{}' })
+  assert.equal(evil.status, 403)
+  const badJson = await fetch(`${url}/api/marks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' })
+  assert.equal(badJson.status, 400)
+  for (const path of ['/api/marks?limit=abc', '/api/marks?limit=-1', '/%E0%A4%A', `/api/css/${id}/%E0%A4%A`, `/api/file/${id}/%E0%A4%A`]) {
+    assert.equal((await fetch(`${url}${path}`)).status, 400, path)
+  }
 })
 
 test('config is parsed as data and environment variables take precedence', async () => {
@@ -231,6 +251,17 @@ test('config is parsed as data and environment variables take precedence', async
   assert.equal(JSON.parse(fromConfig).id, id)
   await writeFile(join(home, '.config/tandem/agent.env'), 'TANDEM_URL=http://127.0.0.1:1\n')
   assert.equal((await run(url, ['now'], { HOME: home })).code, 0)
+  // Trailing comments and Windows line endings, as in the README example.
+  await writeFile(join(home, '.config/tandem/agent.env'), `TANDEM_URL=${url}   # default http://127.0.0.1:8890\r\n`)
+  const commented = await new Promise<number>((resolve) => {
+    execFile('sh', [client, 'toc', id], { env: { PATH: process.env.PATH, HOME: home } }, (err) => resolve(typeof err?.code === 'number' ? err.code : 0))
+  })
+  assert.equal(commented, 0)
+  // A commented TANDEM_ACCESS=cloudflared must still switch to cloudflared (missing here, so exit 2).
+  await writeFile(join(home, '.config/tandem/agent.env'), 'TANDEM_ACCESS=cloudflared   # only behind Access\n')
+  const access = await run(url, ['now'], { HOME: home, PATH: '/usr/bin:/bin' })
+  assert.equal(access.code, 2, access.stderr)
+  assert.match(access.stderr, /cloudflared/)
 })
 
 test('client is executable', async () => {

@@ -1,11 +1,11 @@
 # 放在資料夾 data/tandem.yaml
 # 書和有聲書的來源（容器裡的路徑）
 sources:
-  - { type: epub, path: /books/tandem/sources, label: 書 }
-  - { type: epub, path: /books/Non-Magezine, label: 書庫 }
-  - { type: audio, path: /books/tandem/bookcast/library-books, kind: book }
-  - { type: audio, path: /books/tandem/bookcast/library, kind: article }
-  - { type: md, path: /books/tandem/clippings, label: 剪藏 }
+  - { type: epub, path: /books/epub, label: 書 }
+  - { type: audio, path: /books/audiobooks, kind: book }
+  - { type: audio, path: /books/audio-articles, kind: article }
+  - { type: md, path: /books/clippings, label: 剪藏 }
+
 
 # 誰可以看：登入名（Tailscale 帳號或 Access 信箱）→ 使用者代號。
 # 每個使用者的進度、畫線、設定各自分開；書和配對全家共用。
@@ -13,5 +13,8 @@ sources:
 users:
   you@example.com: me
   # family@example.com: family
+
+# 選用：md 文章的遠端圖片改讀本機副本。資料夾裡放圖片和 map.json（{"原網址": "檔名"}）
+# images: /books/clippings-images
 
 scanHour: 3

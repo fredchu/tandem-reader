@@ -8,3 +8,5 @@ data
 .DS_Store
 scratch
 .impeccable/questions
+deploy/compose.override.yml
+.impeccable/

@@ -2,9 +2,9 @@ import { Hono } from 'hono'
 import { accessEmail } from './access.ts'
 import type { Context } from 'hono'
 import { serve } from '@hono/node-server'
-import { createReadStream, statSync, readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs'
+import { createReadStream, statSync, readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { extname, join, resolve, posix } from 'node:path'
 import { loadConfig } from './config.ts'
 import { openDbs } from './db.ts'
@@ -44,7 +44,8 @@ async function identity(c: Context<Env>): Promise<string | null> {
     if (!login) return null
   } else login = c.req.header('tailscale-user-login')
   if (!cfg.users) return cfg.defaultUser
-  // 設了名單就一定要有登入名：沒帶身分的請求（例如同一個 Docker 網路裡的其他服務）一律拒絕
+  // 設了名單就一定要有登入名：沒帶身分的請求一律拒絕。
+  // 注意：一般埠相信 Tailscale-User-Login 標頭，只能讓 tailscale serve 連；能直接連到這個埠的程式都能自稱任何人
   if (!login) return null
   return cfg.users[login.toLowerCase()] ?? null
 }
@@ -53,6 +54,13 @@ app.use('/api/*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
     const site = c.req.header('sec-fetch-site')
     if (site && site !== 'same-origin' && site !== 'none') return c.json({ error: 'cross-site' }, 403)
+    // 舊瀏覽器不送 Sec-Fetch-Site：改看 Origin 是不是本站
+    const origin = c.req.header('origin')
+    if (!site && origin) {
+      let host = ''
+      try { host = new URL(origin).host } catch { /* 壞掉的 Origin 當成別站 */ }
+      if (host !== c.req.header('host')) return c.json({ error: 'cross-site' }, 403)
+    }
   }
   await next()
 })
@@ -72,17 +80,36 @@ app.use('/api/*', async (c, next) => {
 })
 
 // ---------- 登入（選用：設了密碼才需要） ----------
-const token = cfg.password ? createHash('sha256').update('tandem:' + cfg.password).digest('hex') : null
+// 通行證＝用伺服器自己的隨機鑰匙對密碼簽名：cookie 外流也推不回密碼；要讓所有裝置登出，刪掉 data/session.key 重開
+function sessionKey() {
+  const f = join(cfg.dataDir, 'session.key')
+  if (!existsSync(f)) writeFileSync(f, randomBytes(32).toString('hex'), { mode: 0o600 })
+  return readFileSync(f, 'utf8').trim()
+}
+const token = cfg.password ? createHmac('sha256', sessionKey()).update(cfg.password).digest('hex') : null
+const digest = (s: string) => createHash('sha256').update(s).digest()
+const same = (a: string, b: string) => timingSafeEqual(digest(a), digest(b))
 app.use('/api/*', async (c, next) => {
   if (!token || c.req.path === '/api/login') return next()
   const cookie = c.req.header('cookie') ?? ''
-  if (cookie.split(/;\s*/).includes(`tandem=${token}`)) return next()
+  const got = cookie.split(/;\s*/).find((p) => p.startsWith('tandem='))?.slice(7)
+  if (got && same(got, token)) return next()
   return c.json({ error: 'login' }, 401)
 })
+// 猜密碼限速：一分鐘內錯 10 次，之後這一分鐘都不收
+let failures: number[] = []
 app.post('/api/login', async (c) => {
+  const now = Date.now()
+  failures = failures.filter((t) => now - t < 60_000)
+  if (failures.length >= 10) return c.json({ ok: false, error: 'too many attempts, wait a minute' }, 429)
   const { password } = await c.req.json().catch(() => ({ password: '' }))
-  if (!token || password !== cfg.password) return c.json({ ok: false }, 403)
-  c.header('Set-Cookie', `tandem=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000; Secure`)
+  if (!token || typeof password !== 'string' || !same(password, cfg.password!)) {
+    failures.push(now)
+    return c.json({ ok: false }, 403)
+  }
+  // 走 https 才加 Secure：區網 http 也能用密碼登入
+  const https = c.req.header('x-forwarded-proto') === 'https' || new URL(c.req.url).protocol === 'https:'
+  c.header('Set-Cookie', `tandem=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${https ? '; Secure' : ''}`)
   return c.json({ ok: true })
 })
 
@@ -243,11 +270,15 @@ app.get('/api/doc/:id/:n', async (c) => {
   return c.json({ html: doc.html, styles: doc.styles.map((s) => `/api/css/${v.id}/${encodePath(s)}`), inline, bodyClass: doc.bodyClass })
 })
 const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
+const safeDecode = (p: string) => { try { return decodeURIComponent(p) } catch { return null } }
+// 書裡夾帶的程式檔一律當純文字送：就算被引用也不會執行
+const bookMime = (p: string) => { const t = MIME[extname(p).toLowerCase()] ?? 'application/octet-stream'; return /javascript|html/.test(t) ? 'text/plain; charset=utf-8' : t }
 
 app.get('/api/css/:id/*', async (c) => {
   const v = getVer(c.req.param('id'))
   if (!v) return c.text('', 404)
-  const p = decodeURIComponent(c.req.path.split('/').slice(4).join('/'))
+  const p = safeDecode(c.req.path.split('/').slice(4).join('/'))
+  if (p === null) return c.text('', 400)
   const buf = await readEntry(v.path, p)
   if (!buf) return c.text('', 404)
   let css = buf.toString('utf8')
@@ -265,11 +296,12 @@ app.get('/api/css/:id/*', async (c) => {
 app.get('/api/file/:id/*', async (c) => {
   const v = getVer(c.req.param('id'))
   if (!v) return c.text('', 404)
-  const p = decodeURIComponent(c.req.path.split('/').slice(4).join('/'))
+  const p = safeDecode(c.req.path.split('/').slice(4).join('/'))
+  if (p === null) return c.text('', 400)
   const buf = await readEntry(v.path, p)
   if (!buf) return c.text('', 404)
   c.header('Cache-Control', IMMUTABLE)
-  return c.body(new Uint8Array(buf), 200, { 'Content-Type': MIME[extname(p).toLowerCase()] ?? 'application/octet-stream' })
+  return c.body(new Uint8Array(buf), 200, { 'Content-Type': bookMime(p) })
 })
 
 app.get('/api/md/:id', (c) => {
@@ -365,7 +397,8 @@ app.get('/api/marks/:id', (c) =>
   c.json(db.user.prepare('select * from marks where user = ? and item = ? and deleted = 0 order by ch, start').all(c.get('user'), c.req.param('id'))),
 )
 app.post('/api/marks', async (c) => {
-  const b = await c.req.json()
+  const b = await c.req.json().catch(() => null)
+  if (!b || typeof b !== 'object') return c.json({ error: 'bad json' }, 400)
   const id = b.id ?? randomUUID()
   const now = Date.now()
   const user = c.get('user')
@@ -381,7 +414,8 @@ app.delete('/api/marks/:mid', (c) => {
   return c.json({ ok: true })
 })
 app.get('/api/marks', (c) => {
-  const limit = Math.min(Number(c.req.query('limit') ?? 50), 500)
+  const limit = Number(c.req.query('limit') ?? 50)
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) return c.json({ error: 'limit must be 1-500' }, 400)
   const rows = db.user.prepare('select * from marks where user = ? and deleted = 0 order by updated desc limit ?').all(c.get('user'), limit) as any[]
   return c.json(rows.map((r) => ({ ...r, title: getVer(r.item)?.title ?? '' })))
 })
@@ -501,8 +535,8 @@ app.get('/api/text/:id', async (c) => {
 // ---------- 前端 ----------
 const dist = resolve(process.env.TANDEM_DIST ?? 'dist')
 app.get('*', (c) => {
-  let p = decodeURIComponent(c.req.path)
-  if (p.includes('..')) return c.text('', 400)
+  let p = safeDecode(c.req.path)
+  if (p === null || p.includes('..')) return c.text('', 400)
   if (p === '/') p = '/index.html'
   let f = join(dist, p)
   if (!existsSync(f) || statSync(f).isDirectory()) f = join(dist, 'index.html')
@@ -511,7 +545,7 @@ app.get('*', (c) => {
   const cache = p.startsWith('/assets/') ? IMMUTABLE : 'no-cache'
   const headers: Record<string, string> = { 'Content-Type': MIME[ext] ?? 'application/octet-stream', 'Cache-Control': cache }
   // 書的內容是別人寫的 HTML：只准跑本站自己的程式，書裡夾帶的程式碼就算漏網也跑不起來
-  if (ext === '.html') headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'"
+  if (ext === '.html') headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
   return c.body(new Uint8Array(readFileSync(f)), 200, headers)
 })
 
@@ -524,7 +558,7 @@ async function backupUser() {
   if (!cfg.backupDir) return
   try {
     mkdirSync(cfg.backupDir, { recursive: true })
-    const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
+    const day = new Date().toLocaleDateString('sv-SE') // 用 TZ 環境變數的時區
     await db.user.backup(join(cfg.backupDir, `user-${day}.db`))
     const old = readdirSync(cfg.backupDir).filter((f) => /^user-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort().slice(0, -14)
     for (const f of old) unlinkSync(join(cfg.backupDir, f))

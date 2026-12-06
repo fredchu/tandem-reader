@@ -213,8 +213,9 @@ export function sanitizeDoc(html: string, docHref: string, fileUrl: (p: string) 
   let out = body
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<(iframe|object|embed|form)[\s\S]*?(<\/\1>|\/>)/gi, '')
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src)\s*=\s*"\s*javascript:[^"]*"/gi, '$1="#"')
+    .replace(/<\/?(script|form|meta|base|iframe|object|embed)\b[^>]*>/gi, '')
+    .replace(/[\s/]on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src|xlink:href|action|formaction)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]*)/gi, '$1="#"')
   const dir = posix.dirname(docHref)
   out = out.replace(/(\s)(src|xlink:href|href|poster)="([^"]*)"/gi, (m, sp: string, attr: string, val: string) => {
     if (/^(https?:|mailto:|data:|#)/i.test(val)) {

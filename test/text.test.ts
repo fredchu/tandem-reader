@@ -55,6 +55,12 @@ test('sanitizeDoc 清掉程式碼與危險屬性', () => {
   assert.match(d.html, /src="\/f\/OEBPS\/img\/a\.png"/)
 })
 
+test('sanitizeDoc 清掉沒關閉的表單、meta、base、外部腳本與各種 javascript 連結', () => {
+  const html = `<html><body><svg/onload=alert(1)><a href='javascript:x()'>a</a><a href=javascript:y()>b</a><meta http-equiv="refresh" content="0;url=https://evil.example"><base href="https://evil.example/"><script src="evil.js"><form action=https://evil.example><input name=p></body></html>`
+  const d = sanitizeDoc(html, 'OEBPS/c.xhtml', (p) => `/f/${p}`, () => null)
+  assert.doesNotMatch(d.html, /onload|javascript:|<meta|<base|<script|<form|evil\.js/i)
+})
+
 test('docText 雙語書只取指定語言', () => {
   const h = '<body><div class="w"><p class="src">Hello</p><p class="tgt tgt-zh">你好</p></div></body>'
   assert.equal(docText(h, { only: 'tgt' }).trim(), '你好')

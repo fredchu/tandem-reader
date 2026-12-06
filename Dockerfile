@@ -9,7 +9,7 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:22-slim
 WORKDIR /app
-ENV NODE_OPTIONS=--max-old-space-size=384 NODE_ENV=production HOST=0.0.0.0 PORT=8890 TANDEM_DATA=/data TZ=Asia/Taipei
+ENV NODE_OPTIONS=--max-old-space-size=384 NODE_ENV=production HOST=0.0.0.0 PORT=8890 TANDEM_DATA=/data
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server ./dist-server

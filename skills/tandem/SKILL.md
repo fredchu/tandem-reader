@@ -17,7 +17,7 @@ TANDEM_PASSWORD=...                           # only if the server uses password
 TANDEM_ACCESS=cloudflared                     # only behind Cloudflare Access
 ```
 
-Exit codes: 2 cannot connect, 3 not allowed (password or user list), 4 not found, 5 unexpected reply, 64 wrong usage.
+Exit codes: 2 cannot connect, 3 not allowed (password or user list), 4 not found (also a malformed book id or chapter number), 5 unexpected reply, 64 wrong usage. Lines in `agent.env` may end with a `# comment`.
 
 ## Commands
 

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, readdirSync, statSync, existsSync, readFileSync } from 'node:fs'
-import { join, relative, basename, extname, dirname } from 'node:path'
+import { join, relative, basename, extname, dirname, resolve, sep } from 'node:path'
 import type { Config, Source } from './config.ts'
 import type { Dbs } from './db.ts'
 import { readMeta, readEntry, docText, forget } from './epub.ts'
@@ -119,7 +119,10 @@ function scanAudio(audio: string, vtt: string, src: Source, id: string): Version
   const sample = cues.slice(0, 60).map((c) => c.text).join('')
   const duration = Number(side.duration_sec) || (cues.length ? cues[cues.length - 1].end : 0)
   let cover: string | null = null
-  for (const c of [side.cover && join(dirname(audio), side.cover), base + '.jpg', base + '.png']) if (c && existsSync(c)) { cover = c; break }
+  // 說明檔指定的封面只能在音檔同一個資料夾以內
+  const sideCover = side.cover && resolve(dirname(audio), String(side.cover))
+  const okCover = sideCover && sideCover.startsWith(resolve(dirname(audio)) + sep) ? sideCover : null
+  for (const c of [okCover, base + '.jpg', base + '.png']) if (c && existsSync(c)) { cover = c; break }
   const kind = (src.type === 'audio' ? src.kind : undefined) ?? (duration > 3 * 3600 ? 'book' : 'article')
   return {
     id, kind: 'audio', path: audio, source: src.path, sourceLabel: src.label ?? (kind === 'book' ? '有聲書' : '有聲文章'), category: kind,

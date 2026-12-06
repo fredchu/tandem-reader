@@ -30,7 +30,7 @@ Read an ebook and listen to its audiobook at the same time. Tandem shows the boo
 
 ## Run it ／ 執行
 
-Requirements: Node.js 22+.
+Requirements: Node.js 22.12+.
 
 ```sh
 npm ci
@@ -49,9 +49,9 @@ sources:
   - { type: md, path: /books/clippings }
 ```
 
-Audio is a pair of files with the same name: an `.m4a` (or `.mp3`) and a `.vtt` transcript with timings. An optional `.json` sidecar can name the source book (`sourceRef.sha256`) for exact pairing.
+Audio is a pair of files with the same name: an `.m4a` (or `.mp3`) and a `.vtt` transcript with timings. An optional `.json` sidecar can name the source book (`"source": { "sha256": "…" }`, the EPUB file's SHA-256) for exact pairing.
 
-有聲書是同名的兩個檔：`.m4a`（或 `.mp3`）加一份帶時間的 `.vtt` 逐字稿。可另放 `.json` 說明檔指定原書（`sourceRef.sha256`），配對就不用猜。
+有聲書是同名的兩個檔：`.m4a`（或 `.mp3`）加一份帶時間的 `.vtt` 逐字稿。可另放 `.json` 說明檔指定原書（`"source": { "sha256": "…" }`，填 EPUB 檔的 SHA-256），配對就不用猜。
 
 ## Deploy ／ 部署
 
@@ -63,6 +63,20 @@ Audio is a pair of files with the same name: an `.m4a` (or `.mp3`) and a `.vtt` 
 |---|---|---|
 | 8890 | `tailscale serve` | the `Tailscale-User-Login` header |
 | 8891 | Cloudflare Tunnel + Access | only a valid, signed `Cf-Access-Jwt-Assertion` (set `TANDEM_ACCESS_TEAM` and `TANDEM_ACCESS_AUD`) |
+
+**Port 8890 believes whatever `Tailscale-User-Login` header it gets.** Only `tailscale serve` may reach it: keep it bound to `127.0.0.1` (as the example does), never publish it, and do not share its Docker network with containers you do not trust.
+
+**8890 埠相信收到的 `Tailscale-User-Login` 標頭。** 只能讓 `tailscale serve` 連：照範例綁在 `127.0.0.1`，不要對外開，也不要和不信任的容器放在同一個 Docker 網路。
+
+The example puts the container on its own network. To reach 8891 from `cloudflared` in another compose project, add a `compose.override.yml` that joins that project's network (the file is git-ignored). Create `deploy/data` yourself before the first `docker compose up`, so it is owned by you rather than root; the container runs as uid 1000. Set `TZ` for the daily scan and backup times (default UTC).
+
+範例讓容器用自己的網路。要讓別的 compose 專案裡的 `cloudflared` 連到 8891，另寫一份 `compose.override.yml` 加入那個網路（這個檔不進 git）。第一次 `docker compose up` 前先自己建 `deploy/data`，免得被 Docker 建成 root 的；容器用 uid 1000 執行。每天掃描與備份的時間看 `TZ`（預設 UTC）。
+
+### Password login ／ 密碼登入
+
+Without Tailscale or Access, set `TANDEM_PASSWORD` (environment) or `password:` (in `tandem.yaml`). The browser shows a login page; the cookie is signed with a random key kept in `data/session.key` (delete it and restart to sign every device out). Ten wrong passwords in a minute lock login for that minute. Put it behind https if it leaves your home network: the password travels in plain text otherwise.
+
+沒有 Tailscale 也沒有 Access 時，設 `TANDEM_PASSWORD`（環境變數）或 `tandem.yaml` 的 `password:`。瀏覽器會出現登入頁；登入憑證用 `data/session.key` 裡的隨機鑰匙簽名（刪掉這個檔再重開，所有裝置都會登出）。一分鐘內錯 10 次，這一分鐘就不收登入。要從家外面連就一定要放在 https 後面，不然密碼是明文傳送。
 
 Who may sign in, and whose data is whose, is the `users` map in `tandem.yaml` (login → user id). Anyone not listed is refused. Each user has their own progress, highlights and settings; books and pairings are shared.
 
@@ -108,7 +122,7 @@ The command on its own ／ 指令本身：`bin/tandem now | new [days] | text <i
 ## Develop ／ 開發
 
 ```sh
-npm run dev:server   # API on :8890 (set PORT=8891 to match vite.config.ts)
+npm run dev:server   # API on :8890 (vite proxies /api there)
 npm run dev          # front end with hot reload
 npm run check        # svelte-check
 npm test             # node --test
