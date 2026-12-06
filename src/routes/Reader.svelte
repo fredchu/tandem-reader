@@ -409,6 +409,7 @@
   const tapePos = $derived(scrubbing ? scrubVal : byAudio && (mine || item?.kind === 'audio') ? time : audioDur * overall)
   function seekTo(t: number) {
     scrubbing = false
+    rememberJump() // 先記：還沒載入聲音時只記文字位置
     if (!ensureMine()) return
     pending = -1
     userScrollUntil = 0
@@ -440,6 +441,7 @@
       const href = a.getAttribute('href') ?? ''
       if (target != null) {
         e.preventDefault()
+        rememberJump()
         const n = Number(target)
         if (n !== ch) await openAt(n, null)
         const el = href.length > 1 ? root.querySelector(`[id="${CSS.escape(href.slice(1))}"]`) : null
@@ -527,7 +529,50 @@
     picked = null
     editing = null
   }
+  // ---------- 跳回剛才：從目錄、畫線、書內連結跳章，或拉磁帶跳時間之後，留一顆「回到剛才」以防誤按 ----------
+  type Spot = { ch: number; off: number; time: number | null; label: string }
+  let back = $state<Spot | null>(null)
+  let backIsReturn = $state(false) // true＝按過「回到剛才」，現在這顆是「回到剛跳去的地方」
+  let backTimer = 0
+  function spotHere(): Spot | null {
+    if (!book) return null
+    const time = item?.audio && mine ? player.time : null
+    const t = item?.kind === 'epub' ? item.chapters[ch]?.title || `第 ${ch + 1} 段` : ''
+    // 有聲書看時間就認得出來；沒聲音的只寫章名前幾個字，按鈕才能維持一行
+    const short = t.length > 9 ? t.slice(0, 9) + '…' : t
+    return { ch, off: book.topPos().off, time, label: time != null ? fmtTime(time) : short }
+  }
+  function rememberJump(isReturn = false) {
+    const s = spotHere()
+    if (!s) return
+    back = s
+    backIsReturn = isReturn
+    clearTimeout(backTimer)
+    backTimer = window.setTimeout(() => (back = null), 30000)
+  }
+  async function goBack() {
+    const to = back
+    if (!to || !book) return
+    rememberJump(!backIsReturn)
+    markUser()
+    if (to.time != null && mine) {
+      userScrollUntil = 0
+      away = false
+      player.seek(to.time, playing)
+      if (book.chapterOfCue(cueOf(to.time)) === to.ch) return save(true)
+    }
+    if (to.ch !== ch) await openAt(to.ch, { ch: to.ch, off: to.off, at: 0 })
+    else book.scrollToOff(to.off)
+    // 只記了文字位置、聲音卻已經跳走：聲音也拉回畫面上這段
+    if (to.time == null && mine && item?.audio) {
+      const i = book.topCue()
+      if (i >= 0) player.seek(book.cues[i].start, playing)
+    }
+    save(true)
+  }
+
   async function gotoMark(m: Mark) {
+    rememberJump()
     if (!wide) sheet = ''
     if (m.ch !== ch) await openAt(m.ch, null)
     book?.scrollToOff(m.start, !prefs.eink)
@@ -809,6 +854,11 @@
       <button onclick={() => playCue(pending)}><Icon name="play" size={14} /> 從這段開始唸</button>
       <button onclick={() => (pending = -1)} aria-label="關閉"><Icon name="close" size={16} /></button>
     </div>
+  {:else if back && !sel && !picked}
+    <div class="float">
+      <button class="goback" onclick={goBack}><Icon name="undo" size={16} /> {backIsReturn ? '回到剛跳去的地方' : '回到剛才'}{back.label ? `：${back.label}` : ''}</button>
+      <button onclick={() => (back = null)} aria-label="關閉"><Icon name="close" size={16} /></button>
+    </div>
   {:else if away && cue >= 0}
     <div class="float">
       <button onclick={backToNow}><Icon name="target" size={16} /> 回到正在唸的地方</button>
@@ -934,7 +984,7 @@
             {#each item?.kind === 'epub' ? item.chapters : [{ title: item?.title ?? '', chars: 0 }] as c, i}
               {#if c.title || c.chars > 200}
                 <li>
-                  <button class:on={i === ch} onclick={() => gotoCh(i)}>
+                  <button class:on={i === ch} onclick={() => (rememberJump(), gotoCh(i))}>
                     <span class="cond">{String(i + 1).padStart(2, '0')}</span>{c.title || `第 ${i + 1} 段`}
                   </button>
                 </li>
@@ -1298,6 +1348,16 @@
   .wide .float {
     left: calc((100% - 340px) / 2);
   }
+  /* 浮動提示片不要蓋住下面的翻頁鍵；播放器收起來時往下放 */
+  .deckapp:has(.pager) .float {
+    bottom: calc(184px + 50px + var(--safe-b));
+  }
+  .deckapp:has(.deck[hidden]) .float {
+    bottom: calc(24px + var(--safe-b));
+  }
+  .deckapp:has(.deck[hidden]):has(.pager) .float {
+    bottom: calc(24px + 50px + var(--safe-b));
+  }
   .float button {
     display: inline-flex;
     align-items: center;
@@ -1305,8 +1365,15 @@
     background: var(--tape);
     color: #fff;
     font-size: 14px;
+    min-height: 44px;
     padding: 9px 13px;
     border: 1.5px solid var(--tape-line);
+  }
+  .float .goback {
+    white-space: nowrap;
+    max-width: calc(100vw - 90px);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .float.tool button:first-child {
     border-color: var(--yellow);

@@ -16,6 +16,8 @@
     <path d="M4 6h16M4 12h16M4 18h10" />
   {:else if name === 'close'}
     <path d="M5 5l14 14M19 5L5 19" />
+  {:else if name === 'undo'}
+    <path d="M9 5l-5 5 5 5M4 10h10a5 5 0 010 10h-4" />
   {:else if name === 'left'}
     <path d="M15 5l-7 7 7 7" />
   {:else if name === 'right'}
