@@ -59,7 +59,8 @@ app.use('/api/*', async (c, next) => {
     if (!site && origin) {
       let host = ''
       try { host = new URL(origin).host } catch { /* 壞掉的 Origin 當成別站 */ }
-      if (host !== c.req.header('host')) return c.json({ error: 'cross-site' }, 403)
+      // 反向代理改了 Host 時，原本的網址在 X-Forwarded-Host
+      if (host !== c.req.header('host') && host !== c.req.header('x-forwarded-host')) return c.json({ error: 'cross-site' }, 403)
     }
   }
   await next()

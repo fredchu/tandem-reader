@@ -200,6 +200,24 @@ export function decodeEntities(s: string) {
 }
 
 // 書的內文：清掉 script、on* 屬性、javascript: 連結；資源網址改成伺服器網址；書內連結改成章節錨點
+// 只在開頭標籤裡逐個屬性檢查：刪掉 on… 事件屬性、把 javascript: 連結改成 #。
+// 標籤外的文字（例如程式碼裡的 on_delete=、onChange=）與屬性值裡的字一律不動
+const OPEN_TAG = /<[a-z][^\s/>]*(?:"[^"]*"|'[^']*'|[^'">])*>/gi
+const URL_ATTR = /^(href|src|xlink:href|action|formaction|poster)$/i
+function cleanTag(tag: string) {
+  const m = tag.match(/^<([a-z][^\s/>]*)([\s\S]*?)(\/?)>$/i)
+  if (!m) return tag
+  const attrs: string[] = []
+  for (const a of m[2].matchAll(/([^\s"'<>\/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) {
+    const [, name, val] = a
+    if (/^on/i.test(name)) continue
+    if (val && URL_ATTR.test(name) && /^["']?\s*javascript:/i.test(val)) attrs.push(`${name}="#"`)
+    else attrs.push(val === undefined ? name : `${name}=${val}`)
+  }
+  return `<${m[1]}${attrs.map((x) => ' ' + x).join('')}${m[3] ? ' /' : ''}>`
+}
+export const cleanTags = (html: string) => html.replace(OPEN_TAG, cleanTag)
+
 export function sanitizeDoc(html: string, docHref: string, fileUrl: (p: string) => string, chapterOf: (href: string) => number | null) {
   const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html
   const styles: string[] = []
@@ -214,8 +232,7 @@ export function sanitizeDoc(html: string, docHref: string, fileUrl: (p: string) 
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<(iframe|object|embed|form)[\s\S]*?(<\/\1>|\/>)/gi, '')
     .replace(/<\/?(script|form|meta|base|iframe|object|embed)\b[^>]*>/gi, '')
-    .replace(/[\s/]on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src|xlink:href|action|formaction)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]*)/gi, '$1="#"')
+  out = cleanTags(out)
   const dir = posix.dirname(docHref)
   out = out.replace(/(\s)(src|xlink:href|href|poster)="([^"]*)"/gi, (m, sp: string, attr: string, val: string) => {
     if (/^(https?:|mailto:|data:|#)/i.test(val)) {

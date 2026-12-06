@@ -1,6 +1,7 @@
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { parse } from 'yaml'
 import { Marked } from 'marked'
+import { cleanTags } from './epub.ts'
 
 export type MdDoc = { fm: Record<string, unknown>; body: string }
 
@@ -44,13 +45,11 @@ export function renderMd(body: string, imgDir: string | null) {
     .replace(/!\[\[([^\]]+)\]\]/g, '')
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
     .replace(/\[\[([^\]]+)\]\]/g, '$1')
-  let html = marked.parse(src) as string
+  let html = cleanTags(marked.parse(src) as string)
   html = html
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<(iframe|object|embed|form)[\s\S]*?(<\/\1>|\/>)/gi, '')
     .replace(/<\/?(script|form|meta|base|iframe|object|embed)\b[^>]*>/gi, '')
-    .replace(/[\s/]on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src|action|formaction)\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*'|javascript:[^\s>]*)/gi, '$1="#"')
     .replace(/<img([^>]*?)src="([^"]+)"([^>]*)>/gi, (_m, a: string, url: string, b: string) => {
       const u = url.replace(/&amp;/g, '&')
       const local = map[u]

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { norm, parseVtt, coarseAlign, isSimplified, titleKey } from '../shared/text.ts'
 import { scopeCss, sanitizeDoc, docText } from '../server/epub.ts'
+import { renderMd } from '../server/md.ts'
 
 test('norm 只留字和數字、轉小寫', () => {
   assert.equal(norm('Hello, 世界！ 2026'), 'hello世界2026')
@@ -65,4 +66,27 @@ test('docText 雙語書只取指定語言', () => {
   const h = '<body><div class="w"><p class="src">Hello</p><p class="tgt tgt-zh">你好</p></div></body>'
   assert.equal(docText(h, { only: 'tgt' }).trim(), '你好')
   assert.equal(docText(h, { only: 'src' }).trim(), 'Hello')
+})
+
+test('清理只動標籤裡的屬性：程式碼、內文、網址裡的 on…= 原樣保留', () => {
+  const keep = [
+    '<pre>ForeignKey(User, on_delete=models.CASCADE)</pre>',
+    '<pre>&lt;input onChange={handleChange} value={v} /&gt;</pre>',
+    '<p>設定 only=true 與 one=1 之後重開。</p>',
+    '<a href="https://example.com/a/online=1&amp;b=2">link</a>',
+  ]
+  for (const html of keep) {
+    const d = sanitizeDoc(`<html><body>${html}</body></html>`, 'OEBPS/c.xhtml', (p) => `/f/${p}`, () => null)
+    assert.equal(d.html, html)
+  }
+  const md = renderMd('```python\nForeignKey(User, on_delete=models.CASCADE)\n```\n\n```html\n<button onclick="go()">Go</button>\n```\n', null)
+  assert.match(md, /on_delete=models\.CASCADE/)
+  assert.match(md, /&lt;button onclick=&quot;go\(\)&quot;&gt;Go&lt;\/button&gt;/)
+  for (const evil of ['<svg/onload=alert(1)></svg>', '<img src="x"onerror="alert(1)">', '<p onclick=go()>p</p>']) {
+    const d = sanitizeDoc(`<html><body>${evil}</body></html>`, 'OEBPS/c.xhtml', (p) => `/f/${p}`, () => null)
+    // 只看真正的標籤裡還有沒有事件屬性；被跳脫成文字的 &lt;svg onload&gt; 不會執行
+    const live = /<[a-z][^>]*[\s/"']on\w+\s*=/i
+    assert.doesNotMatch(d.html, live, evil)
+    assert.doesNotMatch(renderMd(evil, null), live, evil)
+  }
 })
