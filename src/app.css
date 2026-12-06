@@ -36,6 +36,8 @@
   --lh: 1.85;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
   --jump: cubic-bezier(0.34, 1.56, 0.64, 1);
   color-scheme: light;
 }
@@ -140,6 +142,18 @@
 
 * {
   box-sizing: border-box;
+}
+.status-strip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 11px; /* 超過 10px，iPhone 才直接讀 CSS 的底色 */
+  z-index: 2147483647;
+  pointer-events: none;
+  background-color: var(--tape);
+  -webkit-background-clip: text;
+  background-clip: text;
 }
 html,
 body {

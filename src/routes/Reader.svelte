@@ -1014,6 +1014,9 @@
 <style>
   .deckapp {
     height: 100dvh;
+    /* 手機橫拿時，左右避開瀏海與圓角 */
+    padding-left: var(--safe-l);
+    padding-right: var(--safe-r);
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto auto;
     grid-template-columns: minmax(0, 1fr);
@@ -1050,7 +1053,7 @@
     position: absolute;
     left: 0;
     right: 0;
-    top: var(--safe-t);
+    top: calc(var(--safe-t));
     height: 6px;
     display: flex;
   }
@@ -1351,6 +1354,10 @@
   /* 浮動提示片不要蓋住下面的翻頁鍵；播放器收起來時往下放 */
   .deckapp:has(.pager) .float {
     bottom: calc(184px + 50px + var(--safe-b));
+  }
+  /* 播放器收起來時，最下面的翻頁鍵／內文卡不要伸進螢幕圓角和底部橫條 */
+  .deckapp:has(.deck[hidden]) {
+    padding-bottom: max(var(--safe-b), 8px);
   }
   .deckapp:has(.deck[hidden]) .float {
     bottom: calc(24px + var(--safe-b));

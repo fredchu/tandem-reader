@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#2a1c15" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="並讀" />
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -13,6 +12,10 @@
     <title>並讀 Tandem</title>
   </head>
   <body>
+    <!-- iPhone 主畫面 app 的狀態列顏色：iOS 26 起，頂端要有一條固定、滿寬、有底色的元素，
+         狀態列才會塗成實色，不然會蓋一層漸層模糊（WebKit 的規則：github.com/rexdotsh/ios-pwa-top-blur）。
+         這條只宣告顏色、不畫任何東西，也不擋點擊。 -->
+    <div class="status-strip" aria-hidden="true"></div>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

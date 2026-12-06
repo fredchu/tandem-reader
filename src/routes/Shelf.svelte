@@ -210,6 +210,8 @@
   .shelf {
     min-height: 100dvh;
     padding-bottom: calc(84px + var(--safe-b));
+    padding-left: var(--safe-l);
+    padding-right: var(--safe-r);
     color: #fff;
     max-width: 880px;
     margin: 0 auto;
@@ -225,7 +227,7 @@
     position: absolute;
     left: 0;
     right: 0;
-    top: var(--safe-t);
+    top: calc(var(--safe-t));
     height: 6px;
     display: flex;
   }

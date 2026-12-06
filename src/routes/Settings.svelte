@@ -95,7 +95,7 @@
     min-height: 100dvh;
     background: var(--card);
     color: var(--ink);
-    padding: calc(var(--safe-t) + 10px) 16px 40px;
+    padding: calc(var(--safe-t) + 10px) calc(16px + var(--safe-r)) calc(40px + var(--safe-b)) calc(16px + var(--safe-l));
   }
   header {
     display: flex;
