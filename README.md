@@ -90,5 +90,7 @@ Design notes: `DESIGN.md`, `PRODUCT.md`. The logo (`public/brand/`) was generate
 ## License ／ 授權
 
 Apache-2.0. The test fixture `test/fixtures/lunyu-vertical.epub` contains public-domain text (the Analects).
+The bundled serif typeface in `src/fonts/` is Noto Serif TC, under the SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
 
 Apache-2.0。測試用的 `test/fixtures/lunyu-vertical.epub` 是公版的《論語》。
+`src/fonts/` 裡的明體是思源宋體（Noto Serif TC），授權是 SIL Open Font License 1.1（`src/fonts/OFL.txt`）。

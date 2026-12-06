@@ -1,6 +1,7 @@
 import { mount } from 'svelte'
 import App from './App.svelte'
 import './app.css'
+import './fonts/noto-serif-tc.css'
 import { applyPrefs } from './lib/prefs.svelte'
 import { flush } from './lib/api'
 
