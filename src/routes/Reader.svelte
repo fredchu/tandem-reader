@@ -1971,6 +1971,9 @@
   .deckapp[data-font='serif'] .bk :global(:is(p, div, span, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, a, em, strong, b, i, dd, dt)) {
     font-family: var(--serif) !important;
   }
+  .deckapp[data-font='kai'] .bk :global(:is(p, div, span, li, h1, h2, h3, h4, h5, h6, blockquote, td, th, a, em, strong, b, i, dd, dt)) {
+    font-family: var(--kai) !important;
+  }
   .deckapp[data-spacing='set'] .bk :global(p) {
     margin-top: 0 !important;
     margin-bottom: var(--pgap) !important;

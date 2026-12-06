@@ -119,6 +119,7 @@
     <div class="seg">
       <button class:on={prefs.font === 'sans'} onclick={() => set('font', 'sans')}>黑體</button>
       <button class:on={prefs.font === 'serif'} onclick={() => set('font', 'serif')} style:font-family="var(--serif)">明體</button>
+      <button class:on={prefs.font === 'kai'} onclick={() => set('font', 'kai')} style:font-family="var(--kai)">楷體</button>
       <button class:on={prefs.font === 'book'} onclick={() => set('font', 'book')}>照書本</button>
     </div>
   </div>

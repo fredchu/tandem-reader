@@ -45,6 +45,7 @@
 /* 主題：外框與內文卡一起換，三色條的分工不變 */
 :root {
   --serif: 'Songti TC', 'Noto Serif TC', 'PMingLiU', serif;
+  --kai: 'LXGW WenKai TC', 'Kaiti TC', 'DFKai-SB', serif;
   --pad: 22px;
   --measure: 40em;
 }

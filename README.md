@@ -19,8 +19,8 @@ Read an ebook and listen to its audiobook at the same time. Tandem shows the boo
   **版面**：中文直排（翻頁不切半行）、寬螢幕雙欄左右翻、其他上下捲。
 - **Themes** — five themes (two light, three dark) plus "follow system", and an e-ink mode (pure black and white, no animation, page buttons).
   **主題**：五個主題（兩淺三深）加「跟隨系統」，另有電子紙模式（純黑白、不動畫、翻頁鍵）。
-- **Typography options** — font size, line height, typeface, margins, line length, paragraph spacing, indent, alignment.
-  **排版選項**：字級、行高、字體、左右留白、一行最長、段距、首行縮排、對齊。
+- **Typography options** — font size, line height, typeface (sans, serif, kai — Noto Serif TC and LXGW WenKai TC are bundled), margins, line length, paragraph spacing, indent, alignment.
+  **排版選項**：字級、行高、字體（黑體、明體、楷體；內建思源宋體與霞鶩文楷）、左右留白、一行最長、段距、首行縮排、對齊。
 - **Simplified → Traditional Chinese** display per book (OpenCC), downloaded only when needed.
   **簡轉繁**：每本書可勾選，字典只在需要時下載。
 - **Markdown articles** (e.g. web clippings) with optional audio.
@@ -146,7 +146,7 @@ Design notes: `DESIGN.md`, `PRODUCT.md`. The logo (`public/brand/`) was generate
 ## License ／ 授權
 
 Apache-2.0. The test fixture `test/fixtures/lunyu-vertical.epub` contains public-domain text (the Analects).
-The bundled serif typeface in `src/fonts/` is Noto Serif TC, under the SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
+The bundled typefaces in `src/fonts/` are Noto Serif TC (`src/fonts/OFL.txt`) and LXGW WenKai TC (`src/fonts/OFL-LXGW.txt`), both under the SIL Open Font License 1.1.
 
 Apache-2.0。測試用的 `test/fixtures/lunyu-vertical.epub` 是公版的《論語》。
-`src/fonts/` 裡的明體是思源宋體（Noto Serif TC），授權是 SIL Open Font License 1.1（`src/fonts/OFL.txt`）。
+`src/fonts/` 裡的明體是思源宋體（Noto Serif TC，`src/fonts/OFL.txt`），楷體是霞鶩文楷 TC（LXGW WenKai TC，`src/fonts/OFL-LXGW.txt`），授權都是 SIL Open Font License 1.1。

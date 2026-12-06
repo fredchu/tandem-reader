@@ -14,7 +14,7 @@ type Prefs = {
   darkTheme: Theme
   fontSize: number
   lineHeight: number
-  font: 'sans' | 'serif' | 'book'
+  font: 'sans' | 'serif' | 'kai' | 'book'
   pad: number // 左右留白，px
   measure: 'narrow' | 'normal' | 'wide'
   spacing: number | 'book' // 段落間距，em；book＝照書本
