@@ -313,9 +313,18 @@
     return p
   }
 
+  // 離開這本書時畫面已經在拆，量不到頁面大小：這時算出來的位置一律是「章末、讀完」，會蓋掉真正讀到的地方。
+  // 所以量得到時才算，量不到就用最後一次量得到的位置
+  let lastGood: Pos | null = null
+  const measurable = () => !!host?.isConnected && host.clientWidth > 0 && host.clientHeight > 0
+  function rememberPos() {
+    if (book && item && measurable()) lastGood = currentPos()
+  }
   function save(push: boolean) {
     if (!book || !item) return
-    const p = currentPos()
+    const p = measurable() ? currentPos() : lastGood
+    if (!p) return
+    lastGood = p
     savePos(id, p, push)
     lastLocal = Date.now()
     if (push) lastPush = Date.now()
@@ -329,8 +338,11 @@
   }
   let scrollTimer = 0
   let clipTimer = 0
+  let goodTimer = 0
   function onScroll() {
     updateFrac()
+    clearTimeout(goodTimer)
+    goodTimer = window.setTimeout(rememberPos, 150)
     if (flow === 'cols') {
       // 記住這頁開頭是第幾個字：版面寬度一變，要在畫面更新前跳回同一頁
       clearTimeout(anchorTimer)
@@ -750,6 +762,8 @@
     document.removeEventListener('selectionchange', onSelChange)
     removeEventListener('online', onOnline)
     removeEventListener('offline', onOnline)
+    clearTimeout(scrollTimer)
+    clearTimeout(goodTimer)
     if (book && item) save(true)
     if (player.onTime === unsubTime) player.onTime = (t) => (now.time = t)
     book?.destroy()
