@@ -49,7 +49,7 @@
     sheet = sheet ? '' : 'toc'
   }
   function toggleDeck() {
-    prefs.deck = !prefs.deck
+    prefs.controls = !prefs.controls
     savePrefs()
   }
   let marks: Mark[] = $state([])
@@ -780,7 +780,7 @@
       <button class="ttl" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="打開目錄">{item?.title ?? (err ? '打不開' : '載入中')}</button>
       <span class="side cond" title={`${side} 面＝${sideText}（過了一半翻到 B 面）`} aria-label={`${side} 面，${sideText}`}>{side} 面</span>
       <span class="tools">
-        <button onclick={toggleDeck} class:off={!prefs.deck} class:live={!prefs.deck && playing} aria-expanded={prefs.deck} aria-label="播放器" title={prefs.deck ? '收起播放器' : '顯示播放器'}><Icon name="tape" size={19} /></button>
+        <button onclick={toggleDeck} class:off={!prefs.controls} class:live={!prefs.controls && playing} aria-expanded={prefs.controls} aria-label="底部按鈕" title={prefs.controls ? '收起底部按鈕' : '顯示底部按鈕（播放、翻頁、目錄）'}><Icon name="tape" size={19} /></button>
         {#if wideScreen}
           <button onclick={toggleSidebar} class:off={!prefs.sidebar} aria-expanded={prefs.sidebar} aria-label="側欄" title={prefs.sidebar ? '收起側欄' : '顯示側欄'}><Icon name="side" size={19} /></button>
         {:else}
@@ -834,7 +834,7 @@
     {/if}
   </main>
 
-  {#if prefs.eink || flow !== 'y'}
+  {#if prefs.controls && (prefs.eink || flow !== 'y')}
     <div class="pager">
       {#if flow === 'vrl'}
         <button onclick={() => page(1)}><Icon name="left" size={18} /> 下一頁</button>
@@ -879,7 +879,17 @@
     </div>
   {/if}
 
-  <footer class="deck" hidden={!prefs.deck || (!!err && !item)}>
+  <!-- 底部按鈕收起時：一條進度線＋一行小字，不能點，只負責讓你知道讀到哪 -->
+  {#if !prefs.controls && item}
+    <div class="foot" aria-label="進度">
+      <i class="bar"><b style:width={`${Math.round(overall * 1000) / 10}%`}></b></i>
+      <span class="cond">
+        {#if item.audio && mine}{fmtTime(time)}／{fmtTime(duration)}{:else if chCount > 1}第 {ch + 1}／{chCount} 章{:else}&nbsp;{/if}
+      </span>
+      <span class="cond">{Math.round(overall * 100)}%</span>
+    </div>
+  {/if}
+  <footer class="deck" hidden={!prefs.controls || (!!err && !item)}>
     {#if item?.audio || item?.kind === 'audio'}
       <div class="window">
         <span class="lbl">{#if scrubbing}拉到 {fmtTime(scrubVal)}／{fmtTime(audioDur)}{:else}{side} 面 · {sideText}{#if item?.kind === 'epub'} · {ch + 1}／{chCount}{/if}{/if}</span>
@@ -1041,8 +1051,37 @@
   .pager {
     grid-row: 3;
   }
-  .deck {
+  .deck,
+  .foot {
     grid-row: 4;
+  }
+  .foot {
+    grid-column: 1;
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 7px 18px max(6px, var(--safe-b));
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--tape-dim);
+  }
+  .foot .bar {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 0;
+    height: 2px;
+    background: var(--tape-line);
+  }
+  .foot .bar b {
+    display: block;
+    height: 100%;
+    background: var(--red-key);
+  }
+  :global(:root[data-eink='true']) .foot .bar b {
+    background: #fff;
   }
   .spine {
     position: relative;
@@ -1362,15 +1401,9 @@
   .deckapp:has(.deck .slim):has(.pager) .float {
     bottom: calc(134px + var(--safe-b));
   }
-  /* 播放器收起來時，最下面的翻頁鍵／內文卡不要伸進螢幕圓角和底部橫條 */
-  .deckapp:has(.deck[hidden]) {
-    padding-bottom: max(var(--safe-b), 8px);
-  }
+  /* 底部按鈕收起來時，只剩進度那一行 */
   .deckapp:has(.deck[hidden]) .float {
-    bottom: calc(24px + var(--safe-b));
-  }
-  .deckapp:has(.deck[hidden]):has(.pager) .float {
-    bottom: calc(24px + 50px + var(--safe-b));
+    bottom: calc(44px + var(--safe-b));
   }
   .float button {
     display: inline-flex;

@@ -26,7 +26,7 @@ type Prefs = {
   bilingual: 'both' | 'zh' | 'en'
   keepAlive: boolean
   sidebar: boolean // 寬螢幕時右邊固定的目錄欄
-  deck: boolean // 下方的播放器
+  controls: boolean // 下方的按鈕（播放器、上一頁下一頁、目錄）；收起時只留一條進度
   pageAnim: boolean // 翻頁時滑過去（電子紙一律不動）
 }
 const KEY = 'tandem:prefs'
@@ -49,7 +49,7 @@ const defaults: Prefs = {
   bilingual: 'both',
   keepAlive: true,
   sidebar: true,
-  deck: true,
+  controls: false,
   pageAnim: true,
 }
 function load(): Prefs {

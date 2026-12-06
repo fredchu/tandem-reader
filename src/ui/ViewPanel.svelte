@@ -70,6 +70,13 @@
       <button class:on={prefs.layout === 'columns'} disabled={!canColumns} onclick={() => set('layout', 'columns')}>雙欄</button>
     </div>
   </div>
+  <div class="opt">
+    <span>底部按鈕<small>播放、上一頁下一頁、目錄；收起時只留一條進度，頁首的卡帶鍵也能開關</small></span>
+    <div class="seg">
+      <button class:on={prefs.controls} onclick={() => set('controls', true, false)}>顯示</button>
+      <button class:on={!prefs.controls} onclick={() => set('controls', false, false)}>收起</button>
+    </div>
+  </div>
   {#if !prefs.eink}
     <div class="opt">
       <span>翻頁<small>單欄、雙欄翻頁時要不要滑過去</small></span>
