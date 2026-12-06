@@ -1,5 +1,11 @@
 # Changelog ／ 更新紀錄
 
+## 0.1.1 - 2026-12-06
+
+### Fixes ／ 修正
+- The shelf now fetches the book list again when a home-screen web app comes back from the background, so newly added articles and books show up without reopening the app.
+  主畫面網頁 app 從背景切回來時，書櫃會重新抓清單；新加入的文章和書不用重開 app 就看得到。
+
 ## 0.1.0 - 2026-12-06
 
 First public release. ／ 第一次公開。
