@@ -33,6 +33,7 @@ Read an ebook and listen to its audiobook at the same time. Tandem shows the boo
 Requirements: Node.js 22.12+.
 
 ```sh
+git clone https://github.com/fredchu/tandem-reader.git && cd tandem-reader
 npm ci
 npm run build
 TANDEM_LIBRARY=/path/to/epubs npm start   # http://127.0.0.1:8890
