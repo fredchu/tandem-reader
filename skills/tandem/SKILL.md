@@ -1,6 +1,6 @@
 ---
 name: tandem
-description: Read what the user is reading or listening to in their self-hosted Tandem reader (並讀 Tandem) — the current position with the surrounding text, recent books, a chapter's full text, the table of contents, and their highlights and notes. Use when the user asks about the passage, chapter or book they are on, wants it explained, summarised or discussed, asks what they highlighted, or asks what they have been reading or listening to. Triggers include "what am I reading", "explain the passage I'm on", "summarise this chapter", "my highlights in <book>", "where did I stop", "我讀到哪", "剛讀的這段什麼意思", "幫我整理這章", "我在 <書名> 畫了哪些線", "我最近在讀什麼", "有聲書聽到哪了". Read-only. Not for translating books, making audiobooks, structured reading courses, or highlights stored in other services such as Readwise.
+description: The user's ebooks and audiobooks, their current reading position, and their highlights live in their self-hosted Tandem reader (並讀 Tandem); this skill reads them. Use it first whenever the user asks where they are or what they are reading or listening to, asks about the passage, chapter or book they are on (explain, summarise, discuss), or asks what they highlighted in a book — even if another reading service is also connected; say which source the answer came from. Triggers include "what am I reading", "where did I stop", "explain the passage I'm on", "summarise this chapter", "what did I highlight in <book>", "我讀到哪", "我最近在讀什麼", "剛讀的這段在講什麼", "幫我整理這章", "我在 <書名> 畫了哪些線", "有聲書聽到哪了". Read-only. Not for translating books, making audiobooks, or structured reading courses.
 ---
 
 # Tandem
@@ -34,7 +34,7 @@ Chapter numbers are 0-based everywhere: chapter 0 is the first chapter on screen
 
 ## How to answer
 
-1. Start with `tandem now`. For a question about another book, find it with `search` (or in `recent`) first.
+1. Start with `tandem now`. If the user also uses another reading service (for saved web articles, say) and Tandem has nothing that matches the question, check that service next and say where each answer came from. For a question about another book, find it with `search` (or in `recent`) first.
 2. Check `current.posQuality` before relying on the position:
    - `exact`: the position was matched by its own text. Use it.
    - `estimated`: only a percentage was saved. Say the passage is approximate.
