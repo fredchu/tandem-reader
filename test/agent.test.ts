@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { mkdtemp, rm, stat, mkdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, stat, mkdir, writeFile, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -31,7 +31,7 @@ async function freePort() {
   return port
 }
 
-async function startServer(password?: string) {
+async function startServer(password?: string, library = resolve('test/fixtures')) {
   const data = await mkdtemp(join(tmpdir(), 'tandem-server-'))
   const url = `http://127.0.0.1:${await freePort()}`
   // Do not inherit a developer's config, identity, or password settings.
@@ -40,7 +40,7 @@ async function startServer(password?: string) {
       PATH: process.env.PATH,
       HOME: root,
       TANDEM_DATA: data,
-      TANDEM_LIBRARY: resolve('test/fixtures'),
+      TANDEM_LIBRARY: library,
       TANDEM_DIST: join(data, 'missing-dist'),
       PORT: new URL(url).port,
       HOST: '127.0.0.1',
@@ -147,11 +147,15 @@ test('toc and current position quality use the real fixture chapter', async () =
 })
 
 test('client reads now, toc, text, search, marks and history', async () => {
-  for (const args of [['now'], ['now', '5'], ['toc', id], ['search', title.slice(0, 2)], ['marks'], ['marks', id], ['history', id]]) {
+  for (const args of [['now'], ['now', '5'], ['new'], ['new', '30'], ['toc', id], ['search', title.slice(0, 2)], ['marks'], ['marks', id], ['history', id]]) {
     const result = await run(url, args)
     assert.equal(result.code, 0, result.stderr)
     const body = JSON.parse(result.stdout)
     if (args[0] === 'search') assert.ok(body.some((item: { id: string }) => item.id === id))
+    if (args[0] === 'new') {
+      assert.ok(Array.isArray(body.items))
+      for (const item of body.items) for (const key of ['id', 'title', 'kind', 'source', 'added', 'opened', 'chars', 'audioSec', 'summary']) assert.ok(key in item, key)
+    }
   }
   const text = await run(url, ['text', id, '1'])
   assert.equal(text.code, 0, text.stderr)
@@ -167,7 +171,7 @@ test('client validates arguments and reports network and chapter errors', async 
   assert.ok(connection.stderr.includes(closed))
   for (const [args, code] of [
     [['text', id, '9999'], 4], [['toc', 'bad/id'], 4], [['unknown'], 64],
-    [['now', '5', 'extra'], 64], [['text', id, '-1'], 4], [['now', '21'], 64],
+    [['now', '5', 'extra'], 64], [['new', '0'], 64], [['new', '31'], 64], [['text', id, '-1'], 4], [['now', '21'], 64],
   ] as [string[], number][]) {
     const result = await run(url, args)
     assert.equal(result.code, code, `${args}: ${result.stderr}`)
@@ -180,6 +184,24 @@ test('client validates arguments and reports network and chapter errors', async 
     assert.equal(result.code, 0)
     assert.match(result.stdout, /Usage:/)
   }
+})
+
+test('new lists a freshly added book with the fields an agent needs', async () => {
+  // A fresh copy has a current modification time, so it counts as just added.
+  const library = await mkdtemp(join(root, 'library-'))
+  await copyFile('test/fixtures/lunyu-vertical.epub', join(library, 'lunyu-vertical.epub'))
+  const freshUrl = await startServer(undefined, library)
+  const result = await run(freshUrl, ['new', '1'])
+  assert.equal(result.code, 0, result.stderr)
+  const body = JSON.parse(result.stdout)
+  assert.equal(body.days, 1)
+  assert.equal(body.items.length, 1)
+  const item = body.items[0]
+  assert.equal(item.kind, 'epub')
+  assert.equal(item.opened, false)
+  assert.ok(item.chars > 0)
+  assert.equal(item.audioSec, null)
+  assert.equal((await fetch(`${freshUrl}/api/new?days=0`)).status, 400)
 })
 
 test('password login saves a private cookie and retries only with a password', async () => {

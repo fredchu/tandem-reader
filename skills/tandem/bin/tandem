@@ -6,7 +6,7 @@ fail() {
   exit "$1"
 }
 usage() {
-  printf '%s\n' 'Usage: tandem now [N] | text <id> [ch] | toc <id> | marks [id] | search <query> [kind] | history <id> | help' 'Chapter indices start at 0; N is 1-20.'
+  printf '%s\n' 'Usage: tandem now [N] | new [days] | text <id> [ch] | toc <id> | marks [id] | search <query> [kind] | history <id> | help' 'Chapter indices start at 0; N is 1-20.'
 }
 url_set=${TANDEM_URL+x}
 password_set=${TANDEM_PASSWORD+x}
@@ -41,6 +41,12 @@ case $cmd in
       case $1 in [1-9]|1[0-9]|20) ;; *) fail 64 'N must be digits from 1 to 20' 'N 必須是 1 到 20 的數字' ;; esac
       path=/api/now?recent=$1
     else path=/api/now; fi
+    set -- ;;
+  new)
+    [ "$#" -le 1 ] || extra "$2"
+    days=${1-2}
+    case $days in [1-9]|[12][0-9]|30) ;; *) fail 64 'days must be digits from 1 to 30' '天數必須是 1 到 30 的數字' ;; esac
+    path=/api/new?days=$days
     set -- ;;
   text|toc|history)
     [ "$#" -ge 1 ] || fail 64 "Missing id for $cmd" "$cmd 缺少書號"

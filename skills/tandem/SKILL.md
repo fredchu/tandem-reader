@@ -26,6 +26,7 @@ Chapter numbers are 0-based everywhere: chapter 0 is the first chapter on screen
 | Command | Returns |
 |---|---|
 | `tandem now [N]` | JSON: `current` (book, chapter, `posQuality`), `context` (about 800 characters before and 1500 after the position), `recent` (last N books, default 5, max 20), `marks` (20 newest highlights) |
+| `tandem new [days]` | JSON: items added in the last `days` days (default 2, max 30), newest first: `opened`, `chars`, `audioSec` (has audio when not null), `summary` |
 | `tandem text <id> [ch]` | plain text of one chapter (for an audiobook, its transcript) |
 | `tandem toc <id>` | JSON chapter list: `n` (0-based), `title`, `chars` |
 | `tandem marks [id]` | JSON highlights and notes for one book, or the newest 50 across books |

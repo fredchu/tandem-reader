@@ -103,7 +103,7 @@ TANDEM_ACCESS=cloudflared                   # only behind Cloudflare Access ／ 
 
 Then ask things like "what am I reading?", "explain the passage I'm on", or "what did I highlight in this book?". ／ 然後就可以問「我讀到哪」「剛讀的這段什麼意思」「我在這本畫了哪些線」。
 
-The command on its own ／ 指令本身：`bin/tandem now | text <id> [ch] | toc <id> | marks [id] | search <words> | history <id>` (chapters start at 0 ／ 章號從 0 開始).
+The command on its own ／ 指令本身：`bin/tandem now | new [days] | text <id> [ch] | toc <id> | marks [id] | search <words> | history <id>` (chapters start at 0 ／ 章號從 0 開始).
 
 ## Develop ／ 開發
 

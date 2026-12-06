@@ -155,6 +155,30 @@ app.get('/api/library', (c) => {
   return c.json({ items, scan: scanState, now: Date.now() })
 })
 
+// 給 AI 助手：最近 N 天加進書櫃的項目，只帶判斷要不要讀所需的欄位
+app.get('/api/new', (c) => {
+  const days = Number(c.req.query('days') ?? 2)
+  if (!Number.isInteger(days) || days < 1 || days > 30) return c.json({ error: 'days must be 1-30' }, 400)
+  const { audioOf, textOf } = pairMaps()
+  const rows = db.catalog.prepare('select id, kind, title, author, sourceLabel, category, added, meta from versions where added >= ? order by added desc').all(Date.now() - days * 864e5) as Ver[]
+  const opened = new Set((db.user.prepare('select id from progress where user = ?').all(c.get('user')) as { id: string }[]).map((r) => r.id))
+  const items = []
+  for (const r of rows) {
+    if (r.kind === 'audio' && textOf.has(r.id)) continue
+    const m = JSON.parse(r.meta)
+    const aId = r.kind === 'audio' ? r.id : audioOf.get(r.id)
+    const a = aId ? getVer(aId) : undefined
+    items.push({
+      id: r.id, kind: r.kind, title: r.title, author: r.author, source: r.sourceLabel, category: r.category,
+      added: new Date(r.added).toISOString(), opened: opened.has(r.id),
+      chars: r.kind === 'epub' ? m.chapters.reduce((n: number, ch: any) => n + (ch.chars ?? 0), 0) : (m.chars ?? null),
+      audioSec: a ? Math.round(JSON.parse(a.meta).duration ?? 0) || null : null,
+      summary: m.description ?? '',
+    })
+  }
+  return c.json({ days, items })
+})
+
 app.get('/api/status', (c) => c.json({ scan: scanState, count: (db.catalog.prepare('select count(*) n from versions').get() as { n: number }).n }))
 app.post('/api/rescan', (c) => {
   runScan(cfg, db)
@@ -458,7 +482,7 @@ app.get('/api/now', async (c) => {
   const marks = (db.user.prepare('select item, ch, quote, note, updated from marks where user = ? and deleted = 0 order by updated desc limit 20').all(user) as any[]).map((r) => ({
     title: getVer(r.item)?.title ?? '', item: r.item, chapter: r.ch, quote: r.quote, note: r.note, at: new Date(r.updated).toISOString(),
   }))
-  return c.json({ user, current: recent[0] ?? null, context, recent, marks, help: '用 /api/text/<id>?ch=<章> 取整章文字；/api/toc/<id> 取目錄；/api/marks/<id> 取某本的畫線與備註' })
+  return c.json({ user, current: recent[0] ?? null, context, recent, marks, help: '用 /api/text/<id>?ch=<章> 取整章文字；/api/toc/<id> 取目錄；/api/new?days=<天數> 取最近新增；/api/marks/<id> 取某本的畫線與備註' })
 })
 app.get('/api/toc/:id', (c) => {
   const v = getVer(c.req.param('id'))
