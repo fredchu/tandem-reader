@@ -79,8 +79,29 @@
     for (let i = 0; i < ch; i++) before += item.chapters[i].chars || 0
     return Math.min(1, (before + chFrac * (item.chapters[ch]?.chars || 0)) / totalChars)
   })
-  const counter = $derived(String(Math.round(overall * 1000)).padStart(4, '0').slice(-4))
+  // 計數器＝還要多久：有聲書照聲音剩下的長度；沒聲音的照字數估（中文每分鐘約 500 字、英文約 1200 個字母）
+  let docChars = $state(0)
+  // 有聲書一律照聲音算：還沒按播放時，用聲音總長乘上還沒讀的比例
+  const byAudio = $derived(!!(item?.audio && (duration || item.audio.duration)))
+  const perMin = $derived(item?.lang === 'zh' ? 500 : item?.lang === 'bi' ? 700 : 1200)
+  const remain = $derived.by(() => {
+    if (!item) return 0
+    if (byAudio) return mine || item.kind === 'audio' ? Math.max(0, (duration || item.audio!.duration) - time) : (duration || item.audio!.duration) * (1 - overall)
+    const total = totalChars || docChars
+    return ((total * (1 - overall)) / perMin) * 60
+  })
+  const counter = $derived.by(() => {
+    const m = Math.min(99 * 60 + 59, Math.round(remain / 60))
+    return String(Math.floor(m / 60)).padStart(2, '0') + String(m % 60).padStart(2, '0')
+  })
+  const remainText = $derived.by(() => {
+    const m = Math.round(remain / 60)
+    const t = m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分` : `${m} 分鐘`
+    return overall >= 0.999 ? '讀完了' : `${byAudio ? '還要聽' : '大約還要讀'} ${t}`
+  })
+  // A 面＝前半本、B 面＝後半本：過了一半就翻面，跟卡帶一樣
   const side = $derived(overall < 0.5 ? 'A' : 'B')
+  const sideText = $derived(side === 'A' ? '前半本' : '後半本')
   // 狀態各有名字和記號（記號形狀見 .state 樣式），不只靠顏色
   const stateKey = $derived.by(() => {
     if (err && !item) return 'error'
@@ -95,8 +116,8 @@
       saving: `存到手機 ${Math.max(0, saving)}%`,
       offline: '離線・已存手機',
       nonet: '沒有網路',
-      idle: item?.audio ? '待命' : offline ? '已存手機' : '閱讀中',
-      loading: '捲帶中',
+      idle: item?.audio ? '可播放' : offline ? '已存手機' : '閱讀中',
+      loading: '準備中',
       paused: '暫停',
       holding: '背景暫停',
       error: err && !item ? '讀不到' : '聲音讀不到',
@@ -181,6 +202,7 @@
     loading = false
     if (!ok || !root?.isConnected) return
     ch = n
+    docChars = book.ix?.T.length ?? 0
     await applyFlow()
     book.resetScroll()
     pins = book.paintMarks()
@@ -684,9 +706,9 @@
     </div>
     <div class="row">
       <button class="back" onclick={() => go('/')} aria-label="回書櫃"><Icon name="left" /></button>
-      {#if item}<span class="no cond">{catNo(id)}</span>{/if}
+      {#if item}<span class="no cond" title="第 {item.no} 本進書庫">{catNo(item.no)}</span>{/if}
       <button class="ttl" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="打開目錄">{item?.title ?? (err ? '打不開' : '載入中')}</button>
-      <span class="side cond" aria-label={`${side} 面`}>{side} 面</span>
+      <span class="side cond" title={`${side} 面＝${sideText}（過了一半翻到 B 面）`} aria-label={`${side} 面，${sideText}`}>{side} 面</span>
       <span class="tools">
         <button onclick={toggleDeck} class:off={!prefs.deck} class:live={!prefs.deck && playing} aria-expanded={prefs.deck} aria-label="播放器" title={prefs.deck ? '收起播放器' : '顯示播放器'}><Icon name="tape" size={19} /></button>
         {#if wideScreen}
@@ -701,8 +723,8 @@
     </div>
     <div class="row sub">
       <span class="by">{item?.author ? item.author + ' ／ ' : ''}{chTitle}</span>
-      <span class="counter cond" title="已讀幾 ‰（千分之幾）" aria-label={`已讀 ${(overall * 100).toFixed(1)}%`}><i aria-hidden="true">已讀</i>
-        {#each counter as d}<b>{d}</b>{/each}
+      <span class="counter cond" title={`${remainText}（${byAudio ? '照聲音長度' : `照每分鐘約 ${perMin} 字估`}，已讀 ${Math.round(overall * 100)}%）`} aria-label={remainText}><i aria-hidden="true">{overall >= 0.999 ? '讀完' : '還要'}</i>
+        {#each counter as d, k}{#if k === 2}<span class="colon" aria-hidden="true">:</span>{/if}<b>{d}</b>{/each}
       </span>
     </div>
   </header>
@@ -784,7 +806,7 @@
   <footer class="deck" hidden={!prefs.deck || (!!err && !item)}>
     {#if item?.audio || item?.kind === 'audio'}
       <div class="window">
-        <span class="lbl">{side} 面{#if item?.kind === 'epub'} · {ch + 1}／{chCount}{/if}</span>
+        <span class="lbl">{side} 面 · {sideText}{#if item?.kind === 'epub'} · {ch + 1}／{chCount}{/if}</span>
         <Reels frac={overall} spinning={playing} />
       </div>
     {/if}
@@ -1029,6 +1051,11 @@
     display: flex;
     align-items: center;
     gap: 2px;
+  }
+  .counter .colon {
+    font-weight: 700;
+    color: var(--tape-ink);
+    margin: 0 1px;
   }
   .counter i {
     font-style: normal;

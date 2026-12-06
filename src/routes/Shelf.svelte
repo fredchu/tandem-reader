@@ -7,6 +7,7 @@
   import Icon from '../ui/Icon.svelte'
 
   type Entry = {
+    no?: number | null
     id: string
     kind: string
     title: string
@@ -149,7 +150,7 @@
         {#each resume as it (it.id)}
           <a class="jcard" href={`#/r/${it.id}`}>
             <span class="jstripe" aria-hidden="true">{#each stripes(it.id) as c}<i style:background={c}></i>{/each}</span>
-            <span class="jno cond">{catNo(it.id)}</span>
+            <span class="jno cond" title="第 {it.no} 本進書庫">{catNo(it.no)}</span>
             <span class="jt">{it.title}</span>
             <span class="jm">{ago(it.progress!.at)}</span>
             <span class="jbar" aria-label={`讀到 ${pct(it)}%`}><i style:width={`${pct(it)}%`}></i></span>
@@ -166,7 +167,7 @@
           <span class="st" aria-hidden="true"></span>
           <span class="body">
             <span class="l1">
-              <span class="no cond">{catNo(it.id)}</span>
+              <span class="no cond" title="第 {it.no} 本進書庫">{catNo(it.no)}</span>
               <span class="t">{it.title}</span>
               {#if it.progress}<span class="p cond">{pct(it)}%</span>{/if}
             </span>

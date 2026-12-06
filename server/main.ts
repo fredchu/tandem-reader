@@ -101,6 +101,33 @@ function progressOf(user: string, id: string) {
   return r ? { ...JSON.parse(r.pos), at: r.at } : null
 }
 
+// 書號：照入庫先後編號，編過就不變。換了檔案（指紋變了）的書沿用舊號
+function catNos(list: { id: string; added: number }[]) {
+  const have = new Map((db.user.prepare('select id, no from catno').all() as { id: string; no: number }[]).map((r) => [r.id, r.no]))
+  const todo = list.filter((r) => !have.has(r.id)).sort((a, b) => (a.added ?? 0) - (b.added ?? 0) || (a.id < b.id ? -1 : 1))
+  if (todo.length) {
+    let next = Math.max(0, ...have.values()) + 1
+    const live = new Set(list.map((r) => r.id))
+    const ins = db.user.prepare('insert into catno (id, no) values (?, ?)')
+    const move = db.user.prepare('update catno set id = ? where id = ?')
+    const oldOf = db.user.prepare('select old from successors where new = ?')
+    db.user.transaction(() => {
+      for (const r of todo) {
+        const old = (oldOf.all(r.id) as { old: string }[]).map((s) => s.old).find((o) => have.has(o) && !live.has(o))
+        if (old) {
+          move.run(r.id, old)
+          have.set(r.id, have.get(old)!)
+          have.delete(old)
+        } else {
+          ins.run(r.id, next)
+          have.set(r.id, next++)
+        }
+      }
+    })()
+  }
+  return have
+}
+
 app.get('/api/library', (c) => {
   const { audioOf, textOf } = pairMaps()
   const rows = db.catalog.prepare('select id, kind, title, author, lang, sourceLabel, category, added, cover, meta from versions').all() as Ver[]
@@ -123,6 +150,8 @@ app.get('/api/library', (c) => {
       progress: p ? { ch: p.pos.ch ?? 0, all: p.pos.all ?? null, at: p.at } : null, simplified: !!m.simplified,
     })
   }
+  const nos = catNos(items)
+  for (const it of items as any[]) it.no = nos.get(it.id) ?? null
   return c.json({ items, scan: scanState, now: Date.now() })
 })
 
@@ -157,7 +186,7 @@ function itemDetail(user: string, id: string) {
   const succ = db.user.prepare('select old from successors where new = ?').all(v.id) as { old: string }[]
   const settings = db.user.prepare('select json from settings where user = ? and id = ?').get(user, v.id) as { json: string } | undefined
   return {
-    id: v.id, kind: lowAlign ? 'audio' : v.kind, realKind: v.kind, title: v.title, author: v.author, lang: v.lang, source: v.sourceLabel, category: v.category,
+    id: v.id, no: catNos([{ id: v.id, added: v.added }]).get(v.id) ?? null, kind: lowAlign ? 'audio' : v.kind, realKind: v.kind, title: v.title, author: v.author, lang: v.lang, source: v.sourceLabel, category: v.category,
     bilingual: !!m.bilingual, imageBook: !!m.imageBook, simplified: !!m.simplified, chapters, audio, cover: v.cover || a?.cover ? `/api/cover/${v.cover ? v.id : a!.id}` : null,
     description: m.description ?? (a ? JSON.parse(a.meta).description : ''), sourceUrl: m.sourceUrl ?? null,
     progress: progressOf(user, v.id) ?? succ.map((s) => progressOf(user, s.old)).find(Boolean) ?? null, movedFrom: succ.map((s) => s.old),

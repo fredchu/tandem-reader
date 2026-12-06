@@ -56,6 +56,10 @@ export function openDbs(dir: string) {
     create table if not exists successors (
       old text primary key, new text
     );
+    -- 書號 TND-001 起：照入庫先後編，編過就不變（catalog 可重建，所以放這裡）
+    create table if not exists catno (
+      id text primary key, no integer not null unique
+    );
   `)
   return { catalog, user }
 }

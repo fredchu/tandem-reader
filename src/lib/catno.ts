@@ -1,6 +1,6 @@
-// 書號 TND-xxx：從指紋算出來，同一本書每次都一樣
-export function catNo(id: string) {
-  return 'TND-' + String(parseInt(id.slice(0, 6), 16) % 1000).padStart(3, '0')
+// 書號 TND-001 起：伺服器照入庫先後編的號碼，編過就不變；第幾本進書庫一看就知道
+export function catNo(no: number | null | undefined) {
+  return no ? 'TND-' + String(no).padStart(3, '0') : 'TND-···'
 }
 // 每本書的色條順序：三色輪轉，讓架上的書背不會全部一樣
 const ORDERS = [

@@ -3,6 +3,7 @@ import { getJson } from '../lib/api'
 import { buildIndex, rangeOf, offsetAt, alignCues, ctxAt, type TextIndex } from './textindex'
 
 export type Item = {
+  no?: number | null
   id: string
   kind: 'epub' | 'md' | 'audio'
   realKind: string
