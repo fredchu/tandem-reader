@@ -1016,7 +1016,7 @@
           {#each [...marks].sort((a, b) => a.ch - b.ch || a.start - b.start) as m (m.id)}
             <button class="mk" onclick={() => gotoMark(m)}>
               <span class="where">{item?.chapters?.[m.ch]?.title || `第 ${m.ch + 1} 段`}</span>
-              <span class="q">{m.quote}</span>
+              <span class="q"><span>{m.quote}</span></span>
               {#if m.note}<span class="n">{m.note}</span>{/if}
             </button>
           {/each}
@@ -1775,6 +1775,7 @@
     border-bottom: 1px solid var(--rule);
   }
   .mk .where {
+    display: block;
     font-size: 12px;
     font-weight: 700;
     color: var(--blue);
@@ -1783,7 +1784,12 @@
     display: block;
     font-size: 15px;
     line-height: 1.6;
+  }
+  /* 螢光筆：每一行字的下半截各塗一段（塗在整塊上只會塗到最後一兩行） */
+  .mk .q > span {
     background: linear-gradient(transparent 62%, var(--mark-bg) 62%);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
   }
   .mk .n {
     display: block;
