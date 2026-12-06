@@ -12,6 +12,16 @@ export async function getJson<T>(url: string): Promise<T> {
   return r.json()
 }
 
+// 離線優先：只看手機裡存過的那份（不碰網路），沒有就回 null
+export async function cachedJson<T>(url: string): Promise<T | null> {
+  try {
+    const r = await caches.match(url)
+    return r ? ((await r.json()) as T) : null
+  } catch {
+    return null
+  }
+}
+
 export class HttpError extends Error {
   constructor(
     public status: number,

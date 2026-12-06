@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy, tick } from 'svelte'
   import { Book, getS2T, convertTree, type Item, type Mark } from '../reader/engine'
-  import { getJson, send, savePos, localPos, beacon, flush, conn, plainError, type Pos } from '../lib/api'
+  import { getJson, cachedJson, send, savePos, localPos, beacon, flush, conn, plainError, type Pos } from '../lib/api'
   import { player, now, toast, go } from '../lib/session.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { catNo, stripes, fmtTime } from '../lib/catno'
@@ -140,15 +140,21 @@
     const mq = matchMedia('(min-width: 1080px)')
     mq.onchange = () => (wideScreen = mq.matches)
     try {
-      const it = await getJson<Item & { redirect?: string }>(`/api/item/${id}`)
+      // 離線優先：手機裡有這本的書目就先用它開書，不等網路；網路的那份回來再更新
+      const fresh = getJson<Item & { redirect?: string }>(`/api/item/${id}`)
+      const freshMarks = getJson<Mark[]>(`/api/marks/${id}`)
+      fresh.catch(() => {})
+      freshMarks.catch(() => {})
+      const cached = await cachedJson<Item & { redirect?: string }>(`/api/item/${id}`)
+      const it = cached ?? (await fresh)
       if (it.redirect) return go(`/r/${it.redirect}`)
       item = it
       offline = isSaved(id)
-      if (conn.cached) online = false // 書目是從手機快取拿的＝現在連不到伺服器
+      if (!cached && conn.cached) online = false // 書目是從手機快取拿的＝現在連不到伺服器
       await tick()
       book = new Book(it, host, root, styleHost)
       await book.loadCues()
-      marks = book.marks = await getJson<Mark[]>(`/api/marks/${id}`).catch(() => [])
+      marks = book.marks = (cached ? await cachedJson<Mark[]>(`/api/marks/${id}`) : null) ?? (await freshMarks.catch(() => []))
       const pos = pickPos(it)
       if (mine && player.time) {
         await openAt(book.chapterOfCue(cueOf(player.time)), null)
@@ -168,6 +174,7 @@
         pins = book.paintMarks()
         if (cue >= 0) placeTab(book.highlight(cue))
       }
+      if (cached) void refresh(fresh, freshMarks, pos)
     } catch (e) {
       const pe = plainError(e)
       err = pe.text
@@ -176,6 +183,24 @@
       loading = false
     }
   })
+
+  // 先用手機快取開書之後：拿到網路的那份就換上最新的畫線；別台裝置讀得比較新、而且還沒動過，就跳過去
+  async function refresh(fresh: Promise<Item>, freshMarks: Promise<Mark[]>, opened: Pos | null) {
+    const m = await freshMarks.catch(() => null)
+    if (m && book) {
+      marks = book.marks = m
+      pins = book.paintMarks()
+    }
+    const it = await fresh.catch(() => null)
+    if (!it || !book || !item) return
+    online = !conn.cached
+    item.progress = it.progress
+    const p = it.progress as Pos | null
+    if (p && lastLocal === 0 && !(mine && player.time) && p.at > (opened?.at ?? 0)) {
+      const c = it.audio && p.cue != null ? book.chapterOfCue(p.cue) : (p.ch ?? 0)
+      await openAt(c, p)
+    }
+  }
 
   function pickPos(it: Item): Pos | null {
     const l = localPos(id)

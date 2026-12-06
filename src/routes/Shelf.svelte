@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { getJson, conn, plainError } from '../lib/api'
+  import { getJson, cachedJson, conn, plainError } from '../lib/api'
   import { catNo, stripes, fmtDur } from '../lib/catno'
   import { savedList } from '../lib/offline'
   import { player, now, go } from '../lib/session.svelte'
@@ -30,6 +30,7 @@
   let lib = $state<Lib | null>(null)
   let err = $state('')
   let offlineOnly = $state(false)
+  let checking = $state(true)
   let q = $state(localStorage.getItem('tandem:q') ?? '')
   let tab = $state(localStorage.getItem('tandem:tab') ?? '全部')
   let limit = $state(60)
@@ -46,9 +47,18 @@
       const pe = plainError(e)
       if (pe.kind === 'offline') offlineOnly = true
       else err = pe.text
+    } finally {
+      checking = false
     }
   }
   onMount(() => {
+    // 離線優先：先拿手機裡上次的書目馬上顯示（當作沒網路，只列打得開的書），網路回來再換成完整的
+    cachedJson<Lib>('/api/library').then((c) => {
+      if (c && !lib) {
+        lib = c
+        offlineOnly = true
+      }
+    })
     load()
     const f = () => (saved = savedList())
     addEventListener('tandem:offline', f)
@@ -135,7 +145,7 @@
   </header>
 
   {#if offlineOnly}
-    <p class="banner">沒有網路，只列出存在手機裡的書。</p>
+    <p class="banner">{checking ? '連線中，先列出存在手機裡的書。' : '沒有網路，只列出存在手機裡的書。'}</p>
   {/if}
   {#if err}
     <p class="banner">書櫃讀不到。{err} <button class="retry" onclick={load}>重試</button></p>
@@ -194,7 +204,7 @@
     <button class="more" onclick={() => (limit += 60)}>再列 60 本（還有 {list.length - limit} 本）</button>
   {/if}
   {#if lib && !list.length}
-    <p class="banner">{q ? `找不到「${q}」。` : tab === '手機裡' || offlineOnly ? '手機裡還沒有存書。連上網後打開一本書，在「顯示」裡按「存下來」，沒網路時就能讀。' : '這一格沒有書。換個分頁看看。'}</p>
+    <p class="banner">{q ? `找不到「${q}」。` : offlineOnly && checking ? '連線中…' : tab === '手機裡' || offlineOnly ? '手機裡還沒有存書。連上網後打開一本書，在「顯示」裡按「存下來」，沒網路時就能讀。' : '這一格沒有書。換個分頁看看。'}</p>
   {/if}
 
   {#if now.id}

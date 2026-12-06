@@ -1,5 +1,5 @@
 // 並讀的離線小幫手
-// - 網站外殼：先抓網路，抓不到用快取（6 秒逾時）
+// - 網站外殼：離線優先，有存過就馬上用，同時在背景抓新版（下次打開生效）
 // - 存到手機的書：先用快取，沒有才抓網路
 // - 音檔：快取裡有整檔時，自己切出瀏覽器要的那一段（Safari 播放一定會要分段）
 const SHELL = 'tandem-shell-v2'
@@ -49,6 +49,22 @@ async function networkFirst(req, cacheName) {
     if (hit) return tagged(hit)
     throw err
   }
+}
+
+// 有存過就馬上回，同時在背景更新；沒存過才等網路
+async function staleWhileRevalidate(req, cacheName) {
+  const cache = await caches.open(cacheName)
+  const hit = await cache.match(req)
+  const update = fetch(req)
+    .then((res) => {
+      if (res.ok) cache.put(req, res.clone())
+      return res
+    })
+  if (hit) {
+    update.catch(() => {})
+    return hit
+  }
+  return update
 }
 
 async function cacheFirst(req) {
@@ -109,6 +125,6 @@ self.addEventListener('fetch', (e) => {
   if (p.startsWith('/api/')) return
   if (p.startsWith('/assets/')) return e.respondWith(assets(req))
   // 其餘都是網站外殼（單頁 app：任何路徑都回 index.html）
-  if (req.mode === 'navigate') return e.respondWith(networkFirst(new Request('/index.html'), SHELL))
-  e.respondWith(networkFirst(req, SHELL))
+  if (req.mode === 'navigate') return e.respondWith(staleWhileRevalidate(new Request('/index.html'), SHELL))
+  e.respondWith(staleWhileRevalidate(req, SHELL))
 })
