@@ -27,14 +27,18 @@
   let wideScreen = $state(matchMedia('(min-width: 1080px)').matches)
   // 側欄固定在右邊＝寬螢幕而且沒收起來；收起來時目錄改成跟手機一樣從下面拉出來
   const wide = $derived(wideScreen && prefs.sidebar)
-  // 電腦和 Android 的瀏覽器全螢幕；iPhone 不支援（fullscreenEnabled 為 false），按鈕就不出現
-  const canFull = !!document.fullscreenEnabled
-  let full = $state(!!document.fullscreenElement)
-  const syncFull = () => (full = !!document.fullscreenElement)
+  // 電腦和 Android 用瀏覽器全螢幕；iPhone 不支援（fullscreenEnabled 為 false），
+  // 改成假全螢幕：收起頂端列和底部按鈕，內文蓋滿畫面，右上角留一顆退出鈕（跟片架站一樣）
+  const realFull = !!document.fullscreenEnabled
+  let fake = $state(false)
+  let real = $state(!!document.fullscreenElement)
+  const full = $derived(realFull ? real : fake)
+  const syncFull = () => (real = !!document.fullscreenElement)
   document.addEventListener('fullscreenchange', syncFull)
   $effect(() => () => document.removeEventListener('fullscreenchange', syncFull))
   function toggleFull() {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+    if (!realFull) fake = !fake
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
     else document.documentElement.requestFullscreen().catch(() => undefined)
   }
   function toggleSidebar() {
@@ -803,7 +807,8 @@
       toggle()
     } else if (e.key === 'ArrowRight' && e.shiftKey) jump(30)
     else if (e.key === 'ArrowLeft' && e.shiftKey) jump(-15)
-    else if ((e.key === 'f' || e.key === 'F') && canFull && !e.metaKey && !e.ctrlKey) toggleFull()
+    else if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) toggleFull()
+    else if (e.key === 'Escape' && fake) fake = false
     // 左右鍵在每種版面都能翻頁；直排是由右往左翻，所以左鍵是下一頁
     else if (e.key === 'PageDown' || e.key === (flow === 'vrl' ? 'ArrowLeft' : 'ArrowRight')) page(1)
     else if (e.key === 'PageUp' || e.key === (flow === 'vrl' ? 'ArrowRight' : 'ArrowLeft')) page(-1)
@@ -815,9 +820,14 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#if fake}
+  <button class="unfull" onclick={toggleFull} aria-label="離開全螢幕" title="離開全螢幕"><Icon name="min" size={18} /></button>
+{/if}
+
 <div
   class="deckapp"
   class:wide
+  class:fake
   data-bi={item?.bilingual ? prefs.bilingual : null}
   data-flow={flow}
   data-font={prefs.font}
@@ -843,9 +853,7 @@
         {:else}
           <button onclick={() => (sheet = sheet ? '' : 'toc')} aria-expanded={!!sheet} aria-label="側欄" title={sheet ? '關閉側欄' : '打開側欄'}><Icon name="side" size={19} /></button>
         {/if}
-        {#if canFull}
-          <button onclick={toggleFull} aria-pressed={full} aria-label={full ? '離開全螢幕' : '全螢幕'} title={full ? '離開全螢幕（F）' : '全螢幕（F）'}><Icon name={full ? 'min' : 'max'} size={19} /></button>
-        {/if}
+        <button onclick={toggleFull} aria-pressed={full} aria-label={full ? '離開全螢幕' : '全螢幕'} title={full ? '離開全螢幕（F）' : '全螢幕（F）'}><Icon name={full ? 'min' : 'max'} size={19} /></button>
       </span>
     </div>
     <div class="row sub">
@@ -891,7 +899,7 @@
     {/if}
   </main>
 
-  {#if prefs.controls && (prefs.eink || flow !== 'y')}
+  {#if prefs.controls && !fake && (prefs.eink || flow !== 'y')}
     <div class="pager">
       {#if flow === 'vrl'}
         <button onclick={() => page(1)}><Icon name="left" size={18} /> 下一頁</button>
@@ -937,7 +945,7 @@
   {/if}
 
   <!-- 底部按鈕收起時：一條進度線＋一行小字，不能點，只負責讓你知道讀到哪 -->
-  {#if !prefs.controls && item}
+  {#if (!prefs.controls || fake) && item}
     <div class="foot" aria-label="進度">
       <i class="bar"><b style:width={`${Math.round(overall * 1000) / 10}%`}></b></i>
       <span class="cond">
@@ -946,7 +954,7 @@
       <span class="cond">{Math.round(overall * 100)}%</span>
     </div>
   {/if}
-  <footer class="deck" hidden={!prefs.controls || (!!err && !item)}>
+  <footer class="deck" hidden={!prefs.controls || fake || (!!err && !item)}>
     {#if item?.audio || item?.kind === 'audio'}
       <div class="window">
         <span class="lbl">{#if scrubbing}拉到 {fmtTime(scrubVal)}／{fmtTime(audioDur)}{:else}{side} 面 · {sideText}{#if item?.kind === 'epub'} · {ch + 1}／{chCount}{/if}{/if}</span>
@@ -1092,6 +1100,27 @@
   }
   .deckapp.wide {
     grid-template-columns: minmax(0, 1fr) 340px;
+  }
+  .deckapp.fake {
+    padding-top: var(--safe-t);
+  }
+  .deckapp.fake .spine {
+    display: none;
+  }
+  .unfull {
+    position: fixed;
+    z-index: 30;
+    top: calc(var(--safe-t) + 8px);
+    right: calc(var(--safe-r) + 8px);
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 0;
+    background: var(--tape);
+    color: #fff;
+    opacity: 0.55;
   }
   .spine,
   .card,
