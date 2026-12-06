@@ -402,6 +402,20 @@
     follow(i, true)
     player.seek(book.cues[i].start, true)
   }
+  // 拉磁帶：放開才跳（拉的途中只預覽時間），內文跟著跳到那一段；沒在播就停在那裡等你按播放
+  let scrubbing = $state(false)
+  let scrubVal = $state(0)
+  const audioDur = $derived(duration || item?.audio?.duration || 0)
+  const tapePos = $derived(scrubbing ? scrubVal : byAudio && (mine || item?.kind === 'audio') ? time : audioDur * overall)
+  function seekTo(t: number) {
+    scrubbing = false
+    if (!ensureMine()) return
+    pending = -1
+    userScrollUntil = 0
+    away = false
+    player.seek(t, playing)
+    save(true)
+  }
   function backToNow() {
     if (!book || cue < 0) return
     userScrollUntil = 0
@@ -818,8 +832,26 @@
   <footer class="deck" hidden={!prefs.deck || (!!err && !item)}>
     {#if item?.audio || item?.kind === 'audio'}
       <div class="window">
-        <span class="lbl">{side} 面 · {sideText}{#if item?.kind === 'epub'} · {ch + 1}／{chCount}{/if}</span>
-        <Reels frac={overall} spinning={playing} />
+        <span class="lbl">{#if scrubbing}拉到 {fmtTime(scrubVal)}／{fmtTime(audioDur)}{:else}{side} 面 · {sideText}{#if item?.kind === 'epub'} · {ch + 1}／{chCount}{/if}{/if}</span>
+        <Reels frac={scrubbing && audioDur ? scrubVal / audioDur : overall} spinning={playing} />
+        {#if audioDur}
+          <input
+            class="scrub"
+            type="range"
+            min="0"
+            max={audioDur}
+            step="1"
+            value={tapePos}
+            aria-label="播放位置"
+            aria-valuetext={`${fmtTime(tapePos)}，共 ${fmtTime(audioDur)}`}
+            oninput={(e) => {
+              scrubbing = true
+              scrubVal = +e.currentTarget.value
+            }}
+            onchange={(e) => seekTo(+e.currentTarget.value)}
+            onblur={() => (scrubbing = false)}
+          />
+        {/if}
       </div>
     {/if}
     <div class="time cond">
@@ -1293,6 +1325,52 @@
     height: 58px;
     border: 1.5px solid var(--tape-line);
     position: relative;
+  }
+  /* 拉磁帶：整條磁帶都是觸控範圍（58px 高），看得到的只有一根白色播放線 */
+  .scrub {
+    -webkit-appearance: none;
+    appearance: none;
+    position: absolute;
+    left: 62px;
+    right: 62px;
+    top: 0;
+    height: 100%;
+    margin: 0;
+    background: none;
+    z-index: 2;
+    cursor: pointer;
+    touch-action: none;
+  }
+  .scrub::-webkit-slider-runnable-track {
+    height: 100%;
+    background: none;
+  }
+  .scrub::-moz-range-track {
+    height: 100%;
+    background: none;
+  }
+  .scrub::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 28px;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(to right, transparent 12.5px, var(--tape-ink) 12.5px, var(--tape-ink) 15.5px, transparent 15.5px) center / 100% 26px no-repeat;
+  }
+  .scrub::-moz-range-thumb {
+    width: 28px;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(to right, transparent 12.5px, var(--tape-ink) 12.5px, var(--tape-ink) 15.5px, transparent 15.5px) center / 100% 26px no-repeat;
+  }
+  .scrub:focus-visible {
+    outline: 2px solid var(--tape-ink);
+    outline-offset: -2px;
+  }
+  :global(:root[data-eink='true']) .scrub::-webkit-slider-thumb {
+    background: linear-gradient(to right, transparent 11px, #fff 11px, #fff 17px, transparent 17px) center / 100% 30px no-repeat;
   }
   .lbl {
     font-size: 13px;
