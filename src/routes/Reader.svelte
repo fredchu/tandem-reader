@@ -904,18 +904,15 @@
         {/if}
       </div>
     {/if}
-    <div class="time cond">
-      {#if item?.audio}
+    {#if item?.audio}
+      <div class="time cond">
         <b>{fmtTime(time)}</b>
         <span class="state" data-state={stateKey}>{stateName}</span>
         <span>{fmtTime(duration)}</span>
-      {:else}
-        <b>{ch + 1}／{chCount}</b>
-        <span class="state" data-state={stateKey}>{stateName}</span>
-        <span>{Math.round(overall * 100)}%</span>
-      {/if}
-    </div>
-    <div class="keys">
+      </div>
+    {/if}
+    <!-- 沒聲音的書只留一排：內文才是主角，章節與進度擠進中間那顆 -->
+    <div class="keys" class:slim={!item?.audio}>
       {#if item?.audio}
         <button onclick={() => jump(-15)} aria-label="倒轉 15 秒"><Icon name="back" size={18} /><span class="cond">15</span></button>
         <button class="play" onclick={toggle} aria-label={playing ? '暫停' : '播放'}>
@@ -923,9 +920,12 @@
         </button>
         <button onclick={() => jump(30)} aria-label="快轉 30 秒"><span class="cond">30</span><Icon name="fwd" size={18} /></button>
       {:else}
-        <button onclick={() => gotoCh(ch - 1)} disabled={ch === 0} aria-label="上一章"><Icon name="left" size={18} /><span>上一章</span></button>
-        <button class="mid" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')}><Icon name="list" size={18} /><span>目錄</span></button>
-        <button onclick={() => gotoCh(ch + 1)} disabled={ch >= chCount - 1} aria-label="下一章"><span>下一章</span><Icon name="right" size={18} /></button>
+        {#if chCount > 1}<button class="ico" onclick={() => gotoCh(ch - 1)} disabled={ch === 0} aria-label="上一章"><Icon name="left" size={20} /></button>{/if}
+        <button class="mid" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="目錄">
+          <Icon name="list" size={18} /><span>目錄</span>
+          <span class="where cond">{#if chCount > 1}{ch + 1}／{chCount} · {/if}{Math.round(overall * 100)}%</span>
+        </button>
+        {#if chCount > 1}<button class="ico" onclick={() => gotoCh(ch + 1)} disabled={ch >= chCount - 1} aria-label="下一章"><Icon name="right" size={20} /></button>{/if}
       {/if}
     </div>
   </footer>
@@ -1355,6 +1355,13 @@
   .deckapp:has(.pager) .float {
     bottom: calc(184px + 50px + var(--safe-b));
   }
+  /* 沒聲音的書底部只有一排，浮動提示片跟著往下 */
+  .deckapp:has(.deck .slim) .float {
+    bottom: calc(84px + var(--safe-b));
+  }
+  .deckapp:has(.deck .slim):has(.pager) .float {
+    bottom: calc(134px + var(--safe-b));
+  }
   /* 播放器收起來時，最下面的翻頁鍵／內文卡不要伸進螢幕圓角和底部橫條 */
   .deckapp:has(.deck[hidden]) {
     padding-bottom: max(var(--safe-b), 8px);
@@ -1555,6 +1562,19 @@
   }
   .keys .cond {
     font-size: 17px;
+  }
+  .deck:has(.slim) {
+    padding-top: 8px;
+    padding-bottom: calc(var(--safe-b) + 8px);
+  }
+  .keys .ico {
+    flex: 0 0 64px;
+  }
+  .keys .where {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--tape-dim);
+    margin-left: 4px;
   }
   .keys .play {
     background: var(--red-key);
