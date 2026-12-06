@@ -25,8 +25,8 @@ Read an ebook and listen to its audiobook at the same time. Tandem shows the boo
   **Markdown 文章**（例如剪藏），有聲音的一樣能跟讀。
 - **Pairing** — audio ↔ book matched automatically (sidecar file, title, file name, then text probes); fix the rest by hand.
   **配對**：有聲書與原文自動配對（說明檔、書名、檔名、內容比對），配不到的手動指定。
-- **A small JSON API for agents** — `/api/now` returns what you are reading or listening to right now, with surrounding text and your highlights.
-  **給 AI 助手的小介面**：`/api/now` 回傳你現在正在讀或聽的地方、前後文和畫線。
+- **For AI agents** — a read-only API and an agent skill (`skills/tandem`) so your assistant can see what you are reading or listening to right now, with the surrounding text, the chapter, and your highlights.
+  **給 AI 助手**：唯讀介面加一個技能（`skills/tandem`），讓 AI 助手看得到你現在讀或聽到哪、前後文、整章內容和畫線。
 
 ## Run it ／ 執行
 
@@ -71,6 +71,39 @@ Who may sign in, and whose data is whose, is the `users` map in `tandem.yaml` (l
 `user.db` is backed up daily to `TANDEM_BACKUP` (14 copies); `deploy/backup-to-nas.sh` copies the newest one elsewhere.
 
 `user.db` 每天備份到 `TANDEM_BACKUP`（留 14 份），`deploy/backup-to-nas.sh` 可以把最新一份推到別處。
+
+## For AI agents ／ 給 AI 助手
+
+`skills/tandem` is an Agent Skill (the folder format Claude Code and other agents load): a `SKILL.md` that tells the assistant when and how to look, and `bin/tandem`, a read-only command that needs only `sh` and `curl`. It never adds, changes or deletes highlights or progress.
+
+`skills/tandem` 是一個 AI 助手技能：`SKILL.md` 告訴助手什麼時候、怎麼查，`bin/tandem` 是只讀不寫的指令，只需要 `sh` 和 `curl`，不會新增、修改或刪除畫線與進度。
+
+Install for Claude Code ／ 裝到 Claude Code：
+
+```sh
+ln -s "$PWD/skills/tandem" ~/.claude/skills/tandem
+```
+
+Other agents that read Agent Skills: link the same folder into their skills directory. ／ 其他支援這種技能格式的助手：把同一個資料夾連到它們的技能目錄。
+
+Tell it where your server is in `~/.config/tandem/agent.env` (or environment variables) ／ 在 `~/.config/tandem/agent.env`（或環境變數）寫伺服器在哪：
+
+```sh
+TANDEM_URL=https://tandem.example.ts.net   # default http://127.0.0.1:8890
+TANDEM_PASSWORD=...                         # only with password login ／ 有設密碼才要
+TANDEM_ACCESS=cloudflared                   # only behind Cloudflare Access ／ 走 Cloudflare Access 才要
+```
+
+| Your setup ／ 架設方式 | What the agent needs ／ 助手要什麼 |
+|---|---|
+| Local, no users list ／ 本機、沒設名單 | nothing ／ 不用設定 |
+| Behind `tailscale serve` | run on a device in your tailnet; Tailscale adds your login ／ 在同一個 tailnet 的裝置上跑，Tailscale 會自動帶上登入名 |
+| Password login ／ 密碼登入 | `TANDEM_PASSWORD` (cookie kept in `~/.cache/tandem/cookie`, mode 600) |
+| Cloudflare Access | `TANDEM_ACCESS=cloudflared`, signed in with `cloudflared access login` as a listed user ／ 用名單上的帳號先 `cloudflared access login` |
+
+Then ask things like "what am I reading?", "explain the passage I'm on", or "what did I highlight in this book?". ／ 然後就可以問「我讀到哪」「剛讀的這段什麼意思」「我在這本畫了哪些線」。
+
+The command on its own ／ 指令本身：`bin/tandem now | text <id> [ch] | toc <id> | marks [id] | search <words> | history <id>` (chapters start at 0 ／ 章號從 0 開始).
 
 ## Develop ／ 開發
 

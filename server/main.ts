@@ -435,7 +435,7 @@ app.get('/api/now', async (c) => {
     if (!v) continue
     const pos = JSON.parse(r.pos)
     const m = JSON.parse(v.meta)
-    recent.push({ id: v.id, title: v.title, author: v.author, kind: v.kind, source: v.sourceLabel, chapter: pos.ch ?? 0, chapterTitle: m.chapters?.[pos.ch ?? 0]?.title ?? '', sec: pos.sec ?? null, at: new Date(r.at).toISOString(), pos })
+    recent.push({ id: v.id, title: v.title, author: v.author, kind: v.kind, source: v.sourceLabel, chapter: pos.ch ?? 0, chapterCount: v.kind === 'epub' ? m.chapters.length : 1, chapterNumber: (pos.ch ?? 0) + 1, posQuality: pos.ctx ? 'exact' : typeof pos.frac === 'number' && pos.frac >= 0.999 ? 'suspect' : 'estimated', chapterTitle: m.chapters?.[pos.ch ?? 0]?.title ?? '', sec: pos.sec ?? null, at: new Date(r.at).toISOString(), pos })
   }
   let context = ''
   if (recent[0]) {
@@ -444,8 +444,12 @@ app.get('/api/now', async (c) => {
     const p = recent[0].pos
     let k = -1
     if (p.ctx) {
+      recent[0].posQuality = 'estimated'
       const f = t.indexOf(String(p.ctx).slice(0, 12))
-      if (f >= 0) k = f
+      if (f >= 0) {
+        k = f
+        recent[0].posQuality = 'exact'
+      }
     }
     if (k < 0 && typeof p.frac === 'number') k = Math.floor(t.length * p.frac)
     k = Math.max(0, k)
@@ -454,7 +458,15 @@ app.get('/api/now', async (c) => {
   const marks = (db.user.prepare('select item, ch, quote, note, updated from marks where user = ? and deleted = 0 order by updated desc limit 20').all(user) as any[]).map((r) => ({
     title: getVer(r.item)?.title ?? '', item: r.item, chapter: r.ch, quote: r.quote, note: r.note, at: new Date(r.updated).toISOString(),
   }))
-  return c.json({ user, current: recent[0] ?? null, context, recent, marks, help: '用 /api/text/<id>?ch=<章> 取整章文字；/api/marks/<id> 取某本的畫線與備註' })
+  return c.json({ user, current: recent[0] ?? null, context, recent, marks, help: '用 /api/text/<id>?ch=<章> 取整章文字；/api/toc/<id> 取目錄；/api/marks/<id> 取某本的畫線與備註' })
+})
+app.get('/api/toc/:id', (c) => {
+  const v = getVer(c.req.param('id'))
+  if (!v) return c.json({ error: 'not found' }, 404)
+  const chapters = v.kind === 'epub'
+    ? JSON.parse(v.meta).chapters.map((ch: any, n: number) => ({ n, title: ch.title, chars: ch.chars }))
+    : [{ n: 0, title: v.title, chars: 0 }]
+  return c.json({ id: v.id, title: v.title, kind: v.kind, chapters })
 })
 app.get('/api/text/:id', async (c) => {
   const v = getVer(c.req.param('id'))

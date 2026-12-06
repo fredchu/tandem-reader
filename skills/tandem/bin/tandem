@@ -1,0 +1,122 @@
+#!/bin/sh
+# Read-only Tandem agent client. Configuration is data, never shell code.
+fail() {
+  printf '%s / %s' "$2" "$3" | tr '\r\n' '  ' >&2
+  printf '\n' >&2
+  exit "$1"
+}
+usage() {
+  printf '%s\n' 'Usage: tandem now [N] | text <id> [ch] | toc <id> | marks [id] | search <query> [kind] | history <id> | help' 'Chapter indices start at 0; N is 1-20.'
+}
+url_set=${TANDEM_URL+x}
+password_set=${TANDEM_PASSWORD+x}
+access_set=${TANDEM_ACCESS+x}
+config=${XDG_CONFIG_HOME:-$HOME/.config}/tandem/agent.env
+if [ -r "$config" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in ''|'#'*|*=*) ;; *) continue ;; esac
+    key=${line%%=*}; value=${line#*=}
+    case $value in \"*\") value=${value#\"}; value=${value%\"} ;; \'*\') value=${value#\'}; value=${value%\'} ;; esac
+    case $key in
+      TANDEM_URL) [ "$url_set" = x ] || TANDEM_URL=$value ;;
+      TANDEM_PASSWORD) [ "$password_set" = x ] || TANDEM_PASSWORD=$value ;;
+      TANDEM_ACCESS) [ "$access_set" = x ] || TANDEM_ACCESS=$value ;;
+    esac
+  done < "$config"
+fi
+TANDEM_URL=${TANDEM_URL-http://127.0.0.1:8890}
+TANDEM_URL=${TANDEM_URL%/}
+extra() { fail 64 "Unexpected extra argument: $1" "多餘的參數：$1"; }
+id_check() {
+  case $1 in ''|*[!A-Za-z0-9_-]*) fail 4 "Invalid id: $1" "無效的書號：$1" ;; esac
+}
+cmd=${1-help}
+[ "$#" -eq 0 ] || shift
+json=yes
+case $cmd in
+  help|-h|--help) [ "$#" -eq 0 ] || extra "$1"; usage; exit 0 ;;
+  now)
+    [ "$#" -le 1 ] || extra "$2"
+    if [ "$#" -eq 1 ]; then
+      case $1 in [1-9]|1[0-9]|20) ;; *) fail 64 'N must be digits from 1 to 20' 'N 必須是 1 到 20 的數字' ;; esac
+      path=/api/now?recent=$1
+    else path=/api/now; fi
+    set -- ;;
+  text|toc|history)
+    [ "$#" -ge 1 ] || fail 64 "Missing id for $cmd" "$cmd 缺少書號"
+    id_check "$1"; id=$1; shift
+    if [ "$cmd" = text ]; then
+      [ "$#" -le 1 ] || extra "$2"
+      ch=${1-0}
+      case $ch in ''|*[!0-9]*) fail 4 'Chapter must be digits' '章節必須是數字' ;; esac
+      path=/api/text/$id?ch=$ch; json=no
+    else
+      [ "$#" -eq 0 ] || extra "$1"
+      case $cmd in toc) path=/api/toc/$id ;; history) path=/api/progress/$id/history ;; esac
+    fi
+    set -- ;;
+  marks)
+    [ "$#" -le 1 ] || extra "$2"
+    if [ "$#" -eq 1 ]; then id_check "$1"; path=/api/marks/$1; else path=/api/marks?limit=50; fi
+    set -- ;;
+  search)
+    [ "$#" -ge 1 ] || fail 64 'Missing search query' '缺少搜尋字詞'
+    [ "$#" -le 2 ] || extra "$3"
+    path=/api/search
+    if [ "$#" -eq 2 ]; then set -- -G --data-urlencode "q=$1" --data-urlencode "kind=$2"
+    else set -- -G --data-urlencode "q=$1"; fi ;;
+  *) usage >&2; fail 64 "Unknown subcommand: $cmd" "未知的子指令：$cmd" ;;
+esac
+if [ "${TANDEM_ACCESS-}" = cloudflared ]; then
+  command -v cloudflared >/dev/null 2>&1 || fail 2 'cloudflared is missing' '找不到 cloudflared'
+fi
+umask 077
+work=$(mktemp -d "${TMPDIR:-/tmp}/tandem.XXXXXX" 2>/dev/null) || fail 2 'Cannot create temporary directory' '無法建立暫存目錄'
+trap 'rm -rf "$work"' 0
+trap 'exit 2' HUP INT TERM
+cookie=
+if [ "${TANDEM_PASSWORD+x}" = x ]; then
+  cache=${XDG_CACHE_HOME:-$HOME/.cache}/tandem
+  mkdir -p "$cache" || fail 2 'Cannot create cookie directory' '無法建立 Cookie 目錄'
+  cookie=$cache/cookie
+  touch "$cookie" && chmod 600 "$cookie" || fail 2 'Cannot secure cookie file' '無法保護 Cookie 檔案'
+fi
+request() {
+  url=$1; shift
+  if [ -n "$cookie" ]; then set -- "$@" -b "$cookie" -c "$cookie"; fi
+  if [ "${TANDEM_ACCESS-}" = cloudflared ]; then
+    status=$(cloudflared access curl "$url" -sS --max-time 30 -o "$work/body" -w '%{http_code}' "$@" 2>"$work/error")
+  else
+    status=$(curl -sS --max-time 30 -o "$work/body" -w '%{http_code}' "$@" "$url" 2>"$work/error")
+  fi
+  result=$?
+  if [ "$result" -ne 0 ] || [ "$status" = 000 ]; then
+    fail 2 "Connection failed; check TANDEM_URL=$TANDEM_URL" "連線失敗；請檢查 TANDEM_URL=$TANDEM_URL"
+  fi
+}
+request "$TANDEM_URL$path" "$@"
+if [ "$status" = 401 ] && [ "${TANDEM_PASSWORD+x}" = x ]; then
+  escaped=$(printf '%s' "$TANDEM_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  # The password goes through a private file, not the command line, so other users cannot see it in the process list.
+  printf '{"password":"%s"}' "$escaped" > "$work/login"
+  request "$TANDEM_URL/api/login" -H 'Content-Type: application/json' --data-binary @"$work/login"
+  case $status in
+    2??) request "$TANDEM_URL$path" "$@" ;;
+    401|403) fail 3 'Login failed; set TANDEM_PASSWORD' '登入失敗；請設定 TANDEM_PASSWORD' ;;
+  esac
+fi
+case $status in
+  2??) ;;
+  401) fail 3 'Authentication required; set TANDEM_PASSWORD' '需要驗證；請設定 TANDEM_PASSWORD' ;;
+  403) fail 3 "Login is not in the server's users list" '登入帳號不在伺服器的使用者名單中' ;;
+  404) fail 4 'Not found; try tandem search' '找不到項目；請嘗試 tandem search' ;;
+  *) snippet=$(dd if="$work/body" bs=1 count=200 2>/dev/null | tr '\r\n' '  ')
+     fail 5 "HTTP $status: $snippet" "HTTP $status：$snippet" ;;
+esac
+if [ "$json" = yes ]; then
+  first=$(LC_ALL=C tr -d '[:space:]' < "$work/body" | dd bs=1 count=1 2>/dev/null)
+  case $first in '{'|'[') ;; *) fail 5 'Expected a JSON response' '預期收到 JSON 回應' ;; esac
+elif [ ! -s "$work/body" ]; then
+  fail 4 "chapter $ch is empty or does not exist (chapters start at 0)" "章節 $ch 是空的或不存在（章節從 0 開始）"
+fi
+cat "$work/body"
