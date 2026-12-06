@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { getJson, cachedJson, conn, plainError } from '../lib/api'
   import { catNo, stripes, fmtDur } from '../lib/catno'
-  import { savedList } from '../lib/offline'
+  import { savedList, recentList } from '../lib/offline'
   import { player, now, go } from '../lib/session.svelte'
   import Icon from '../ui/Icon.svelte'
 
@@ -38,6 +38,9 @@
   let tab = $state(localStorage.getItem('tandem:tab') ?? '全部')
   let limit = $state(60)
   let saved = $state(savedList())
+  let recent = $state(recentList())
+  // 手機裡打得開的：存下來的，加上最近看過自動留下的
+  const onDevice = (id: string) => !!(saved[id] || recent[id])
 
   async function load() {
     try {
@@ -63,7 +66,10 @@
       }
     })
     load()
-    const f = () => (saved = savedList())
+    const f = () => {
+      saved = savedList()
+      recent = recentList()
+    }
     addEventListener('tandem:offline', f)
     // 網路斷了或回來了：重新拿一次書目
     addEventListener('online', load)
@@ -91,9 +97,9 @@
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
     return lib.items
       .filter((it) => {
-        if (offlineOnly && !saved[it.id]) return false
+        if (offlineOnly && !onDevice(it.id)) return false
         if (tab === '能聽的' && !it.audio) return false
-        if (tab === '手機裡' && !saved[it.id]) return false
+        if (tab === '手機裡' && !onDevice(it.id)) return false
         if (tab !== '全部' && tab !== '能聽的' && tab !== '手機裡' && it.source !== tab) return false
         const hay = (it.title + ' ' + it.author + ' ' + (it.category ?? '')).toLowerCase()
         return words.every((w) => hay.includes(w))
@@ -104,7 +110,7 @@
   const resume = $derived.by(() => {
     if (!lib || q || tab !== '全部') return []
     return lib.items
-      .filter((it) => it.progress && (it.progress.all ?? 0) < 0.995 && (!offlineOnly || saved[it.id]))
+      .filter((it) => it.progress && (it.progress.all ?? 0) < 0.995 && (!offlineOnly || onDevice(it.id)))
       .sort((a, b) => b.progress!.at - a.progress!.at)
       .slice(0, 4)
   })
@@ -148,7 +154,7 @@
   </header>
 
   {#if offlineOnly}
-    <p class="banner">{checking ? '連線中，先列出存在手機裡的書。' : '沒有網路，只列出存在手機裡的書。'}</p>
+    <p class="banner">{checking ? '連線中，先列出手機裡有的：存下來的和最近看過的。' : '沒有網路，只列出手機裡有的：存下來的和最近看過的。'}</p>
   {/if}
   {#if err}
     <p class="banner">書櫃讀不到。{err} <button class="retry" onclick={load}>重試</button></p>
@@ -195,7 +201,7 @@
               {#if it.bilingual}<span class="tag">中英對照</span>{/if}
               {#if it.simplified}<span class="tag">簡體</span>{/if}
               {#if it.imageBook}<span class="tag">圖片書</span>{/if}
-              {#if saved[it.id]}<span class="tag s">已存手機</span>{/if}
+              {#if saved[it.id]}<span class="tag s">已存手機</span>{:else if recent[it.id]}<span class="tag">最近看過</span>{/if}
               {#if tab === '全部'}<span class="src">{it.source}</span>{/if}
             </span>
             {#if it.progress}<span class="tapebar"><i style:width={`${pct(it)}%`}></i></span>{/if}

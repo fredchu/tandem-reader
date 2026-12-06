@@ -5,7 +5,7 @@
   import { player, now, toast, go } from '../lib/session.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { catNo, stripes, fmtTime } from '../lib/catno'
-  import { isSaved, saveItem, isSaving, removeItem } from '../lib/offline'
+  import { isSaved, saveItem, isSaving, removeItem, keepRecent } from '../lib/offline'
   import Icon from '../ui/Icon.svelte'
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
@@ -175,6 +175,8 @@
         if (cue >= 0) placeTab(book.highlight(cue))
       }
       if (cached) void refresh(fresh, freshMarks, pos)
+      // 連線時打開的，順手把內文存進手機，飛航模式下也打得開
+      if (navigator.onLine) void keepRecent(id)
     } catch (e) {
       const pe = plainError(e)
       err = pe.text

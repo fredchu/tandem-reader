@@ -30,13 +30,14 @@ export const isSaved = (id: string) => !!savedList()[id]
 const running = new Map<string, AbortController>()
 export const isSaving = (id: string) => running.has(id)
 
-export async function saveItem(id: string, onProgress: (done: number, total: number) => void) {
-  if (running.has(id)) return
+// 把一本書用到的網址全抓進指定的快取；音檔很大，可以不抓
+async function download(id: string, into: string, withAudio: boolean, onProgress: (done: number, total: number) => void) {
+  if (running.has(id)) return null
   const ctl = new AbortController()
   running.set(id, ctl)
   try {
     void navigator.storage?.persist?.()
-    const cache = await caches.open(CACHE)
+    const cache = await caches.open(into)
     const item = await getJson<Item>(`/api/item/${id}`)
     const urls = new Set<string>([`/api/item/${id}`, `/api/marks/${id}`])
     if (item.cover) urls.add(item.cover)
@@ -49,7 +50,7 @@ export async function saveItem(id: string, onProgress: (done: number, total: num
     if (item.realKind === 'epub') for (let i = 0; i < item.chapters.length; i++) docs.push(`/api/doc/${id}/${i}`)
     if (item.realKind === 'md') docs.push(`/api/md/${id}`)
     let done = 0
-    const total = () => docs.length + urls.size + (item.audio ? 1 : 0)
+    const total = () => docs.length + urls.size + (withAudio && item.audio ? 1 : 0)
     const put = async (u: string) => {
       if (ctl.signal.aborted) throw new Error('取消')
       const r = await fetch(u, { signal: ctl.signal })
@@ -79,13 +80,55 @@ export async function saveItem(id: string, onProgress: (done: number, total: num
     await pool([...urls], 4, async (u) => {
       bytes += await put(u)
     })
-    if (item.audio) bytes += await put(item.audio.url)
-    const list = savedList()
-    list[id] = { id, title: item.title, bytes, at: Date.now(), audio: !!item.audio }
-    setSaved(list)
+    if (withAudio && item.audio) bytes += await put(item.audio.url)
+    return { title: item.title, bytes, audio: withAudio && !!item.audio }
   } finally {
     running.delete(id)
   }
+}
+
+export async function saveItem(id: string, onProgress: (done: number, total: number) => void) {
+  const r = await download(id, CACHE, true, onProgress)
+  if (!r) return
+  const list = savedList()
+  list[id] = { id, ...r, at: Date.now() }
+  setSaved(list)
+}
+
+// 「最近看過」：連線時點開的文章或書，自動把內文存進手機（不含音檔），只留最近 10 本，離線時也打得開
+const RECENT = 'tandem-recent-v1'
+const RECENT_KEY = 'tandem:recent'
+const MAX_RECENT = 10
+
+export function recentList(): Record<string, Saved> {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+}
+function setRecent(v: Record<string, Saved>) {
+  localStorage.setItem(RECENT_KEY, JSON.stringify(v))
+  dispatchEvent(new Event('tandem:offline'))
+}
+
+export async function keepRecent(id: string) {
+  if (isSaved(id)) return
+  if (!recentList()[id]) {
+    const r = await download(id, RECENT, false, () => {}).catch(() => null)
+    if (!r) return
+    const list = recentList()
+    list[id] = { id, ...r, at: Date.now() }
+    setRecent(list)
+  }
+  const list = recentList()
+  if (list[id]) list[id].at = Date.now()
+  const old = Object.values(list).sort((a, b) => b.at - a.at).slice(MAX_RECENT)
+  for (const o of old) {
+    await removeFrom(o.id, RECENT)
+    delete list[o.id]
+  }
+  setRecent(list)
 }
 
 export function cancelSave(id: string) {
@@ -93,7 +136,14 @@ export function cancelSave(id: string) {
 }
 
 export async function removeItem(id: string) {
-  const cache = await caches.open(CACHE)
+  await removeFrom(id, CACHE)
+  const list = savedList()
+  delete list[id]
+  setSaved(list)
+}
+
+async function removeFrom(id: string, name: string) {
+  const cache = await caches.open(name)
   const keys = await cache.keys()
   const mine = keys.filter((k) => {
     const p = new URL(k.url).pathname
@@ -106,9 +156,6 @@ export async function removeItem(id: string) {
     if (it.audio) for (const u of [it.audio.url, it.audio.vtt, it.audio.cover]) if (u) await cache.delete(u)
   }
   for (const k of mine) await cache.delete(k)
-  const list = savedList()
-  delete list[id]
-  setSaved(list)
 }
 
 async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
