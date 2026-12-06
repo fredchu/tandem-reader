@@ -99,10 +99,11 @@ app.use('/api/*', async (c, next) => {
 // 猜密碼限速：一分鐘內錯 10 次，之後這一分鐘都不收
 let failures: number[] = []
 app.post('/api/login', async (c) => {
+  // 先讀完請求再算次數：檢查、比對、記錯之間沒有 await，同時送來的大量請求也逃不過上限
+  const { password } = await c.req.json().catch(() => ({ password: '' }))
   const now = Date.now()
   failures = failures.filter((t) => now - t < 60_000)
   if (failures.length >= 10) return c.json({ ok: false, error: 'too many attempts, wait a minute' }, 429)
-  const { password } = await c.req.json().catch(() => ({ password: '' }))
   if (!token || typeof password !== 'string' || !same(password, cfg.password!)) {
     failures.push(now)
     return c.json({ ok: false }, 403)

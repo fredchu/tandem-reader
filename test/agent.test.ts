@@ -225,7 +225,11 @@ test('password login saves a private cookie and retries only with a password', a
   assert.ok(!setCookie.includes(createHash('sha256').update('tandem:pw').digest('hex')))
   assert.doesNotMatch(setCookie, /Secure/, 'plain http login must not set Secure')
   // Ten wrong passwords in a minute lock login, even for the right one.
-  for (let i = 0; i < 10; i++) await fetch(`${protectedUrl}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"no"}' })
+  // Sent all at once: concurrent guesses must not slip past the limit.
+  const burst = await Promise.all(Array.from({ length: 30 }, () => fetch(`${protectedUrl}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"no"}' })))
+  // One wrong guess already happened above, so at most 9 more are judged; the rest are refused unread.
+  assert.equal(burst.filter((r) => r.status === 403).length, 9)
+  assert.equal(burst.filter((r) => r.status === 429).length, 21)
   const locked = await fetch(`${protectedUrl}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"password":"pw"}' })
   assert.equal(locked.status, 429)
 })
