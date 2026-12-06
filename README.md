@@ -10,9 +10,11 @@ Read an ebook and listen to its audiobook at the same time. Tandem shows the boo
   **跟讀**：EPUB 原排版，聲音唸到哪就標到哪（用 VTT 字幕對齊書本文字）。中英對照書可切「對照／只中文／只英文」。
 - **One position for reading and listening** — stop listening, keep reading, press play: it picks up from what is on screen. Progress syncs across devices.
   **讀和聽共用位置**：聽到一半改用讀的，按播放就從畫面上那段繼續；進度在各裝置之間同步。
-- **Offline** — save a book (with its audio) to the device; the service worker serves it, including byte-range audio for Safari.
-  **離線**：整本書連聲音存到手機，沒網路照樣讀和聽（Safari 要求的分段讀音檔也處理好了）。
+- **Offline first** — the home-screen app opens straight from what is on the device (your last shelf, the book you were reading, its highlights) and swaps in fresh data when the server answers. The last ten articles or books you opened are kept automatically (text and images, not audio); save a book to keep it with its audio, byte-range requests for Safari included.
+  **離線優先**：主畫面 app 一打開就先顯示手機裡已有的（上次的書櫃、正在讀的書、畫線），伺服器回應後再換成最新的。最近打開的 10 篇文章或書會自動留在手機（文字與圖片，不含聲音）；按「存下來」可以連聲音整本帶走（Safari 要求的分段讀音檔也處理好了）。
 - **Highlights and notes**, per user. **畫線與備註**，每個人分開。
+- **Ratings** — optional average ratings from Hardcover on the shelf (see [Book ratings](#book-ratings--書的評分)).
+  **評分**：可選擇在書櫃顯示 Hardcover 的平均評分（見下方〈書的評分〉）。
 - **Layouts** — vertical Chinese (vertical-rl) with clean page turns, two-column paging on wide screens, scrolling everywhere else.
   **版面**：中文直排（翻頁不切半行）、寬螢幕雙欄左右翻、其他上下捲。
 - **Themes** — five themes (two light, three dark) plus "follow system", and an e-ink mode (pure black and white, no animation, page buttons).

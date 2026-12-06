@@ -1,5 +1,15 @@
 # Changelog ／ 更新紀錄
 
+## 0.2.1 - 2026-12-06
+
+### Fixes ／ 修正
+- The highlights list now marks every line of a long quote; before, only the last line or two were coloured.
+  畫線清單裡較長的引文，現在每一行都有螢光筆底色；之前只有最後一兩行有。
+
+### Documentation ／ 文件
+- README describes offline-first start, the ten recently opened items kept on the device, and Hardcover ratings.
+  README 補上離線優先、最近打開的 10 本自動存手機，以及 Hardcover 評分。
+
 ## 0.2.0 - 2026-12-06
 
 ### Features ／ 功能
