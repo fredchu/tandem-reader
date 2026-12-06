@@ -1,5 +1,11 @@
 # Changelog ／ 更新紀錄
 
+## 0.3.0 - 2026-12-06
+
+### Features ／ 功能
+- A kai (楷體) typeface option in the view panel, using the bundled LXGW WenKai TC. It is split into 115 small files (4.7 MB in all) and a page loads only the pieces its characters need, so it also works offline. A font already installed on the device is used first.
+  顯示面板的字體多了「楷體」，用並讀自帶的霞鶩文楷。字體切成 115 個小檔（共 4.7 MB），一頁只下載用到的字，離線也能用；裝置已裝這套字就直接用裝置的。
+
 ## 0.2.1 - 2026-12-06
 
 ### Fixes ／ 修正
