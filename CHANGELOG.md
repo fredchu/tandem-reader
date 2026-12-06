@@ -1,5 +1,15 @@
 # Changelog ／ 更新紀錄
 
+## 0.2.0 - 2026-12-06
+
+### Features ／ 功能
+- Offline-first start: the home-screen app shows what is already on the device straight away (app shell, last book list, a book's cached details and highlights) and swaps in fresh data when the server answers, instead of waiting up to six seconds for the network.
+  離線優先：主畫面 app 一打開就先顯示手機裡已有的東西（網站本身、上次的書櫃、這本書的資料與畫線），伺服器回應後再換成最新的，不再先等網路最多六秒。
+- The last ten articles or books opened while online are kept on the device (text, images and styles, not audio) and open offline; the shelf tags them as recently read.
+  連線時打開的最近 10 篇文章或書，會自動把內文、圖片與樣式存進手機（不含音檔），離線也打得開；書櫃標成「最近看過」。
+- Book ratings from Hardcover: with `HARDCOVER_TOKEN` set, each EPUB is looked up by ISBN, then by title and author, and the shelf shows the average for books with at least ten ratings. Without a token nothing is sent.
+  Hardcover 評分：設了 `HARDCOVER_TOKEN`，每本 EPUB 會先用 ISBN、再用書名加作者查評分，至少十人評分的書在書櫃顯示平均星數。沒設就不會向外送任何東西。
+
 ## 0.1.1 - 2026-12-06
 
 ### Fixes ／ 修正
