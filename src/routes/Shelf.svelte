@@ -55,10 +55,14 @@
     // 網路斷了或回來了：重新拿一次書目
     addEventListener('online', load)
     addEventListener('offline', load)
+    // 從背景切回來（主畫面 app 常常不會重開）：重新拿一次書目
+    const v = () => document.visibilityState === 'visible' && load()
+    document.addEventListener('visibilitychange', v)
     return () => {
       removeEventListener('tandem:offline', f)
       removeEventListener('online', load)
       removeEventListener('offline', load)
+      document.removeEventListener('visibilitychange', v)
     }
   })
 
