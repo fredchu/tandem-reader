@@ -18,3 +18,5 @@ users:
 # images: /books/clippings-images
 
 scanHour: 3
+# Book ratings from Hardcover (optional). ／ 書的評分（選用）：Hardcover 帳號設定頁產生的通行碼
+# hardcoverToken: ...

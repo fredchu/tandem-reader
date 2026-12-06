@@ -83,6 +83,12 @@ Who may sign in, and whose data is whose, is the `users` map in `tandem.yaml` (l
 
 誰能登入、資料算誰的，看 `tandem.yaml` 的 `users` 對照表（登入名 → 使用者代號），不在名單上的一律擋下。每個人的進度、畫線、設定分開，書和配對共用。
 
+### Book ratings ／ 書的評分
+
+Set `HARDCOVER_TOKEN` (environment) or `hardcoverToken:` (in `tandem.yaml`) to a token from your Hardcover account settings (Hardcover API → New API Key; read access is enough). After each scan the server looks up every EPUB on [Hardcover](https://hardcover.app) — by ISBN first, then by title and author — and the shelf shows the average rating for books with at least ten ratings. Results are kept for 30 days. Without a token nothing is sent anywhere.
+
+設 `HARDCOVER_TOKEN`（環境變數）或 `tandem.yaml` 的 `hardcoverToken:`，填 Hardcover 帳號設定頁產生的通行碼（Hardcover API → New API Key，給讀取權限就夠）。每次掃描完，伺服器會向 [Hardcover](https://hardcover.app) 查每本 EPUB 的評分（先用 ISBN，查不到再用書名加作者），至少十人評分的書會在書櫃顯示平均星數。查到的結果保留 30 天。沒設通行碼就不會向外送任何東西。
+
 `user.db` is backed up daily to `TANDEM_BACKUP` (14 copies); `deploy/backup-to-nas.sh` copies the newest one elsewhere.
 
 `user.db` 每天備份到 `TANDEM_BACKUP`（留 14 份），`deploy/backup-to-nas.sh` 可以把最新一份推到別處。

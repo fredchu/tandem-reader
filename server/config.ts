@@ -20,6 +20,7 @@ export type Config = {
   images: string | null
   backupDir: string | null
   scanHour: number
+  hardcoverToken: string | null
 }
 
 // 預設零設定：只要有 TANDEM_LIBRARY（放 EPUB 的資料夾）就能用
@@ -47,5 +48,7 @@ export function loadConfig(): Config {
     images: y.images ?? null,
     backupDir: process.env.TANDEM_BACKUP ?? y.backupDir ?? null,
     scanHour: Number(y.scanHour ?? 3),
+    // 書的評分：Hardcover 帳號設定頁產生的通行碼；沒設就不查
+    hardcoverToken: process.env.HARDCOVER_TOKEN ?? (y as { hardcoverToken?: string }).hardcoverToken ?? null,
   }
 }

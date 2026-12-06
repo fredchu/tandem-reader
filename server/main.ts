@@ -9,6 +9,7 @@ import { extname, join, resolve, posix } from 'node:path'
 import { loadConfig } from './config.ts'
 import { openDbs } from './db.ts'
 import { runScan, scanState, finalPairs, ensureCueMap } from './scan.ts'
+import { updateRatings } from './ratings.ts'
 import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
 import { readMd, renderMd, imgFile } from './md.ts'
 import { parseVtt } from '../shared/text.ts'
@@ -163,6 +164,7 @@ app.get('/api/library', (c) => {
   const byId = new Map(rows.map((r) => [r.id, r]))
   const prog = new Map<string, { pos: any; at: number }>()
   for (const p of db.user.prepare('select id, pos, at from progress where user = ?').all(c.get('user')) as { id: string; pos: string; at: number }[]) prog.set(p.id, { pos: JSON.parse(p.pos), at: p.at })
+  const ratings = new Map((db.catalog.prepare('select id, rating, count from ratings where count > 0').all() as { id: string; rating: number; count: number }[]).map((x) => [x.id, { value: x.rating, count: x.count }]))
   const items = []
   for (const r of rows) {
     if (r.kind === 'audio' && textOf.has(r.id)) continue
@@ -177,6 +179,7 @@ app.get('/api/library', (c) => {
       book: r.kind === 'epub' || (r.kind === 'audio' && m.kind === 'book'),
       bilingual: !!m.bilingual, imageBook: !!m.imageBook, chapters: m.chapters?.length ?? 1,
       progress: p ? { ch: p.pos.ch ?? 0, all: p.pos.all ?? null, at: p.at } : null, simplified: !!m.simplified,
+      rating: ratings.get(r.id) ?? null,
     })
   }
   const nos = catNos(items)
@@ -210,7 +213,7 @@ app.get('/api/new', (c) => {
 
 app.get('/api/status', (c) => c.json({ scan: scanState, count: (db.catalog.prepare('select count(*) n from versions').get() as { n: number }).n }))
 app.post('/api/rescan', (c) => {
-  runScan(cfg, db)
+  scanAll()
   return c.json({ ok: true })
 })
 
@@ -569,11 +572,15 @@ async function backupUser() {
     console.error('備份失敗', e)
   }
 }
-setTimeout(() => runScan(cfg, db), 500)
+// 掃完書再補評分（評分要等新書進了書目才查得到）
+function scanAll() {
+  void runScan(cfg, db).then(() => updateRatings(db, cfg.hardcoverToken))
+}
+setTimeout(scanAll, 500)
 setInterval(() => {
   const d = new Date()
   if (d.getHours() === cfg.scanHour && d.getMinutes() === 0 && !scanState.running) {
-    runScan(cfg, db)
+    scanAll()
     backupUser()
   }
 }, 60_000)

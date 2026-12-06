@@ -32,6 +32,10 @@ export function openDbs(dir: string) {
     create table if not exists probes (
       audio text, text text, hit integer, primary key (audio, text)
     );
+    -- Hardcover 評分（查不到的也存一列，rating 為 null，免得每次重查）
+    create table if not exists ratings (
+      id text primary key, rating real, count integer not null default 0, slug text, fetched integer not null
+    );
   `)
   // 每個人的資料都帶 user 欄：之後分享給家人時各自的進度、畫線分開
   user.exec(`

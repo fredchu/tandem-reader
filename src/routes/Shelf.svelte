@@ -24,9 +24,12 @@
     chapters: number
     simplified: boolean
     progress: { ch: number; all: number | null; at: number } | null
+    rating: { value: number; count: number } | null
   }
   type Lib = { items: Entry[]; scan: { running: boolean; done: number; total: number; step: string; error: string | null } }
 
+  // 評分人數太少的不顯示：幾個人評的平均分看不出好壞
+  const MIN_RATINGS = 10
   let lib = $state<Lib | null>(null)
   let err = $state('')
   let offlineOnly = $state(false)
@@ -187,6 +190,7 @@
             </span>
             <span class="l2">
               {#if it.author}<span>{it.author}</span>{/if}
+              {#if it.rating && it.rating.count >= MIN_RATINGS}<span class="tag r" title={`Hardcover：${it.rating.count} 人評分`}>★ {it.rating.value.toFixed(1)}</span>{/if}
               {#if it.audio}<span class="tag a">有聲 {fmtDur(it.audio.duration)}</span>{/if}
               {#if it.bilingual}<span class="tag">中英對照</span>{/if}
               {#if it.simplified}<span class="tag">簡體</span>{/if}
