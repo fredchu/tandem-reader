@@ -43,6 +43,11 @@
     sheet = ''
     savePrefs()
   }
+  // 點內文中間：窄螢幕開關邊欄；寬螢幕收起／打開右邊的側欄
+  function toggleChrome() {
+    if (wideScreen) return toggleSidebar()
+    sheet = sheet ? '' : 'toc'
+  }
   function toggleDeck() {
     prefs.deck = !prefs.deck
     savePrefs()
@@ -413,6 +418,8 @@
   // ---------- 點內文 ----------
   async function onClick(e: MouseEvent) {
     if (!book) return
+    // 卡片上的提示列、按鍵自己處理，不當成點內文
+    if ((e.target as Element).closest('button, input, label, [data-ui]')) return
     const a = (e.target as Element).closest('a')
     if (a) {
       const target = a.getAttribute('data-ch')
@@ -435,13 +442,17 @@
       picked = m
       return
     }
-    // 左右翻頁的版面：點左半邊、右半邊翻頁（點到畫線的地方還是打開畫線）
+    // 翻頁的版面：點左三成、右三成翻頁，點中間開關邊欄（電子書閱讀器的慣例）；點到畫線還是打開畫線
+    // 捲動版面：沒有聲音的書點中間也開關邊欄；有聲書點句子是「從這句開始唸」，保留
+    if (picked) return void (picked = null)
+    const hr = host.getBoundingClientRect()
+    const x = (e.clientX - hr.left) / hr.width
     if (flow !== 'y') {
-      if (picked) return void (picked = null)
-      const hr = host.getBoundingClientRect()
-      const left = e.clientX < hr.left + hr.width / 2
-      return page(left === (flow === 'vrl') ? 1 : -1)
+      if (x < 0.3) return page(flow === 'vrl' ? 1 : -1)
+      if (x > 0.7) return page(flow === 'vrl' ? -1 : 1)
+      return toggleChrome()
     }
+    if (!item?.audio) return toggleChrome()
     picked = null
     if (!item?.audio) return
     const i = book.cueAtPoint(e.clientX, e.clientY)
@@ -527,7 +538,7 @@
       book.frac = 1
       return updateFrac()
     }
-    book.page(d)
+    book.page(d, prefs.pageAnim && !prefs.eink && !matchMedia('(prefers-reduced-motion: reduce)').matches)
   }
 
   // ---------- 顯示設定 ----------
@@ -729,7 +740,9 @@
     </div>
   </header>
 
-  <main class="card" bind:this={host} onscroll={onScroll} ontouchstart={onTouchStart} ontouchmove={markUser} ontouchend={onTouchEnd} aria-busy={loading}>
+  <!-- 點擊綁在整張內文卡：雙欄中間的欄距、上下留白也要能點（點中間開邊欄、點兩側翻頁） -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+  <main class="card" bind:this={host} onclick={onClick} onscroll={onScroll} ontouchstart={onTouchStart} ontouchmove={markUser} ontouchend={onTouchEnd} aria-busy={loading}>
     {#if lowAlign && item?.audio}
       <p class="notice" data-ui>原文和聲音對不太起來（{Math.round((item.audio.alignRate ?? 0) * 100)}%），先用逐字稿顯示。可到「配對」換一本原文。</p>
     {/if}
@@ -745,8 +758,7 @@
     {/if}
     <div class="bkwrap" style:position="relative">
       <div bind:this={styleHost} hidden></div>
-      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="bk" bind:this={root} onclick={onClick}></div>
+      <div class="bk" bind:this={root}></div>
       {#if tabY >= 0}
         <span class="nowtab" style:transform={`translateY(${tabY}px)`} style:height={`${Math.max(tabH, 20)}px`} aria-hidden="true"></span>
       {/if}

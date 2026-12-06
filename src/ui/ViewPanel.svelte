@@ -70,6 +70,15 @@
       <button class:on={prefs.layout === 'columns'} disabled={!canColumns} onclick={() => set('layout', 'columns')}>雙欄</button>
     </div>
   </div>
+  {#if !prefs.eink}
+    <div class="opt">
+      <span>翻頁<small>單欄、雙欄翻頁時要不要滑過去</small></span>
+      <div class="seg">
+        <button class:on={prefs.pageAnim} onclick={() => set('pageAnim', true, false)}>滑動</button>
+        <button class:on={!prefs.pageAnim} onclick={() => set('pageAnim', false, false)}>直接換</button>
+      </div>
+    </div>
+  {/if}
   {#if zh}
     <div class="opt">
       <span>直排<small>中文直排書由右往左翻</small></span>

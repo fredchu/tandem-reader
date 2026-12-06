@@ -263,13 +263,22 @@ export class Book {
   }
 
   // 翻一頁（d＝+1 往後、-1 往前）
-  page(d: number) {
+  // smooth：滑過去。直排翻頁要先量再遮半行，一律直接換
+  private goal = -1
+  private goalAt = 0
+  page(d: number, smooth = false) {
     const h = this.host
-    if (this.flow === 'y') return h.scrollBy({ top: d * (h.clientHeight - 48) })
+    const behavior = smooth ? 'smooth' : 'auto'
+    if (this.flow === 'y') return h.scrollBy({ top: d * (h.clientHeight - 48), behavior })
     if (this.flow === 'vrl') return this.vrlPage(d)
     // 用「第幾頁」算目標位置：每次都從頭乘，不累加；累加的話小數點誤差一頁一頁疊上去，翻久了整欄會偏一邊
+    // 滑動還沒停又翻一次：從上次要去的那頁接著算，不從滑到一半的位置算（不然會少翻一頁）
     const step = this.pageStep()
-    h.scrollTo({ left: Math.round((Math.round(h.scrollLeft / step) + d) * step) })
+    const from = smooth && Date.now() - this.goalAt < 600 && this.goal >= 0 ? this.goal : Math.round(h.scrollLeft / step)
+    const max = Math.round((h.scrollWidth - h.clientWidth) / step)
+    this.goal = Math.max(0, Math.min(max, from + d))
+    this.goalAt = Date.now()
+    h.scrollTo({ left: Math.round(this.goal * step), behavior })
   }
 
   // ---------- 直排翻頁：每頁都是完整的幾行，不切半行 ----------

@@ -27,6 +27,7 @@ type Prefs = {
   keepAlive: boolean
   sidebar: boolean // 寬螢幕時右邊固定的目錄欄
   deck: boolean // 下方的播放器
+  pageAnim: boolean // 翻頁時滑過去（電子紙一律不動）
 }
 const KEY = 'tandem:prefs'
 const defaults: Prefs = {
@@ -49,6 +50,7 @@ const defaults: Prefs = {
   keepAlive: true,
   sidebar: true,
   deck: true,
+  pageAnim: true,
 }
 function load(): Prefs {
   try {
