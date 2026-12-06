@@ -453,6 +453,13 @@
       return
     }
     if (getSelection()?.isCollapsed === false) return
+    if (hadSel || Date.now() - selGoneAt < 500) {
+      hadSel = false
+      selGoneAt = 0
+      getSelection()?.removeAllRanges()
+      sel = null
+      return
+    }
     const m = book.markAtPoint(e.clientX, e.clientY)
     if (m) {
       picked = m
@@ -480,9 +487,18 @@
   }
 
   // ---------- 畫線與備註 ----------
+  // 手指一碰，系統就先把反白取消，等 click 進來時已經看不出剛才有反白。
+  // 所以按下那一刻先記住；有反白（或剛被取消）時，這一下只負責取消，不翻頁、不開選單
+  let hadSel = false
+  let selGoneAt = 0
+  function onPressDown() {
+    hadSel = !!sel || getSelection()?.isCollapsed === false
+  }
   function onSelChange() {
+    const was = sel
     sel = book?.selectionMark() ?? null
     if (sel) picked = null
+    else if (was) selGoneAt = Date.now()
   }
   async function addMark(withNote: boolean) {
     if (!sel || !book) return
@@ -702,7 +718,7 @@
     const quick = Date.now() - touch0.t < 800
     touch0 = null
     if (!quick || Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.5) return
-    if (getSelection()?.isCollapsed === false) return
+    if (getSelection()?.isCollapsed === false || hadSel) return
     page(dx < 0 ? 1 : -1)
     markUser()
   }
@@ -801,7 +817,7 @@
 
   <!-- 點擊綁在整張內文卡：雙欄中間的欄距、上下留白也要能點（點中間開邊欄、點兩側翻頁） -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-  <main class="card" bind:this={host} onclick={onClick} onscroll={onScroll} ontouchstart={onTouchStart} ontouchmove={markUser} ontouchend={onTouchEnd} aria-busy={loading}>
+  <main class="card" bind:this={host} onclick={onClick} onpointerdown={onPressDown} onscroll={onScroll} ontouchstart={onTouchStart} ontouchmove={markUser} ontouchend={onTouchEnd} aria-busy={loading}>
     {#if lowAlign && item?.audio}
       <p class="notice" data-ui>原文和聲音對不太起來（{Math.round((item.audio.alignRate ?? 0) * 100)}%），先用逐字稿顯示。可到「配對」換一本原文。</p>
     {/if}
