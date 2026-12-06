@@ -1,5 +1,15 @@
 # Changelog ／ 更新紀錄
 
+## 0.4.0 - 2026-12-06
+
+### Features ／ 功能
+- Fullscreen on iPhone, which has no browser fullscreen: the button now hides the top bar and bottom buttons so the page fills the screen, with a small exit button in the top-right corner. Desktop and Android still use real browser fullscreen.
+  iPhone 也能全螢幕：iPhone 不支援瀏覽器全螢幕，改成收起頂端列和底部按鈕，讓內文蓋滿畫面，右上角留一顆小鈕可以退出。電腦和 Android 照舊用瀏覽器全螢幕。
+
+### Fixes ／ 修正
+- The line length setting now works in the two-column layout. Before, each column was always half the card, so short, normal and long looked the same on a desktop; now the card is capped at two lines' worth plus the gap and centred.
+  「一行最長」在雙欄版面現在有作用了。之前每欄固定是卡片的一半，電腦上切短、中、長看起來都一樣；現在卡片最寬只到兩欄加中間間距，螢幕更寬就置中。
+
 ## 0.3.0 - 2026-12-06
 
 ### Features ／ 功能
