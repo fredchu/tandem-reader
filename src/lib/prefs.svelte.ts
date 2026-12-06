@@ -87,6 +87,8 @@ export function applyPrefs() {
   s.setProperty('--pad', prefs.pad + 'px')
   if (prefs.spacing !== 'book') s.setProperty('--pgap', prefs.spacing + 'em')
   s.setProperty('--measure', MEASURE[prefs.measure])
+  // 同一個長度換成內文字級算的寬度，給雙欄量卡片寬用（卡片本身不是內文字級，em 會算錯）
+  s.setProperty('--measure-fs', `calc(${parseFloat(MEASURE[prefs.measure])} * var(--fs))`)
   const meta = document.querySelector('meta[name=theme-color]')
   meta?.setAttribute('content', prefs.eink ? '#000000' : THEMES.find((x) => x.id === t)!.frame)
 }

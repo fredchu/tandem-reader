@@ -1953,6 +1953,11 @@
   .deckapp[data-flow='cols'] .card {
     overflow-x: hidden;
   }
+  /* 雙欄也照「一行最長」：卡片最寬＝兩欄＋中間欄距＋左右留白，螢幕更寬就置中，兩邊露出底色 */
+  .deckapp[data-ncol='2'][data-flow='cols'] .card {
+    justify-self: center;
+    width: min(calc(100% - 16px), calc(2 * var(--measure-fs) + 56px + 2 * var(--pad)));
+  }
   .deckapp[data-ncol='1'] .bk {
     /* column-count: 1 會被瀏覽器當成「不分欄」，內容就不會往旁邊排成一頁一頁；
        改給一個比畫面寬的欄寬，排得下的只有一欄，欄寬會自動撐滿 */
