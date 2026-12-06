@@ -83,6 +83,7 @@
   const side = $derived(overall < 0.5 ? 'A' : 'B')
   // 狀態各有名字和記號（記號形狀見 .state 樣式），不只靠顏色
   const stateKey = $derived.by(() => {
+    if (err && !item) return 'error'
     if (mine && now.state === 'playing') return 'playing'
     if (saving >= 0) return 'saving'
     if (!online) return offline ? 'offline' : 'nonet'
@@ -98,7 +99,7 @@
       loading: '捲帶中',
       paused: '暫停',
       holding: '背景暫停',
-      error: '聲音讀不到',
+      error: err && !item ? '讀不到' : '聲音讀不到',
     } as Record<string, string>)[stateKey] ?? '',
   )
   const chTitle = $derived(item?.kind === 'epub' ? item.chapters[ch]?.title || `第 ${ch + 1} 段` : (item?.title ?? ''))
@@ -471,6 +472,7 @@
     picked = null
   }
   async function eraseMark(m: Mark) {
+    if (m.note && !confirm('這條畫線有備註，擦掉會連備註一起刪，不能復原。要擦掉嗎？')) return
     const r = await send('DELETE', `/api/marks/${m.id}`).catch(() => null)
     if (!r?.ok) return toast('沒擦掉，檢查網路後再試一次')
     marks = book!.marks = marks.filter((x) => x.id !== m.id)
@@ -682,15 +684,15 @@
     </div>
     <div class="row">
       <button class="back" onclick={() => go('/')} aria-label="回書櫃"><Icon name="left" /></button>
-      <span class="no cond">{catNo(id)}</span>
-      <button class="ttl" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="打開目錄">{item?.title ?? '載入中'}</button>
+      {#if item}<span class="no cond">{catNo(id)}</span>{/if}
+      <button class="ttl" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="打開目錄">{item?.title ?? (err ? '打不開' : '載入中')}</button>
       <span class="side cond" aria-label={`${side} 面`}>{side} 面</span>
       <span class="tools">
-        <button onclick={toggleDeck} aria-pressed={!prefs.deck} aria-label={prefs.deck ? '收起播放器' : '顯示播放器'} title={prefs.deck ? '收起播放器' : '顯示播放器'}><Icon name="tape" size={19} /></button>
+        <button onclick={toggleDeck} class:off={!prefs.deck} class:live={!prefs.deck && playing} aria-expanded={prefs.deck} aria-label="播放器" title={prefs.deck ? '收起播放器' : '顯示播放器'}><Icon name="tape" size={19} /></button>
         {#if wideScreen}
-          <button onclick={toggleSidebar} aria-pressed={!prefs.sidebar} aria-label={prefs.sidebar ? '收起側欄' : '顯示側欄'} title={prefs.sidebar ? '收起側欄' : '顯示側欄'}><Icon name="side" size={19} /></button>
+          <button onclick={toggleSidebar} class:off={!prefs.sidebar} aria-expanded={prefs.sidebar} aria-label="側欄" title={prefs.sidebar ? '收起側欄' : '顯示側欄'}><Icon name="side" size={19} /></button>
         {:else}
-          <button onclick={() => (sheet = sheet ? '' : 'toc')} aria-pressed={!!sheet} aria-label={sheet ? '關閉側欄' : '打開側欄'} title={sheet ? '關閉側欄' : '打開側欄'}><Icon name="side" size={19} /></button>
+          <button onclick={() => (sheet = sheet ? '' : 'toc')} aria-expanded={!!sheet} aria-label="側欄" title={sheet ? '關閉側欄' : '打開側欄'}><Icon name="side" size={19} /></button>
         {/if}
         {#if canFull}
           <button onclick={toggleFull} aria-pressed={full} aria-label={full ? '離開全螢幕' : '全螢幕'} title={full ? '離開全螢幕（F）' : '全螢幕（F）'}><Icon name={full ? 'min' : 'max'} size={19} /></button>
@@ -699,7 +701,7 @@
     </div>
     <div class="row sub">
       <span class="by">{item?.author ? item.author + ' ／ ' : ''}{chTitle}</span>
-      <span class="counter cond" aria-label={`已讀 ${(overall * 100).toFixed(1)}%`}>
+      <span class="counter cond" title="已讀幾 ‰（千分之幾）" aria-label={`已讀 ${(overall * 100).toFixed(1)}%`}><i aria-hidden="true">已讀</i>
         {#each counter as d}<b>{d}</b>{/each}
       </span>
     </div>
@@ -713,7 +715,7 @@
       <div class="notice err" data-ui role="alert">
         <p>打不開這本。{err}</p>
         <div class="erracts">
-          <button onclick={() => location.reload()}>重試</button>
+          {#if errKind === 'offline' || errKind === 'server'}<button onclick={() => location.reload()}>重試</button>{/if}
           <button onclick={() => go('/')}>回書櫃</button>
           {#if errKind !== 'offline' && item?.audio}<button onclick={() => go('/pairs')}>到配對換一本原文</button>{/if}
         </div>
@@ -779,18 +781,20 @@
     </div>
   {/if}
 
-  <footer class="deck" hidden={!prefs.deck}>
-    <div class="window">
-      <span class="lbl">{side} 面{#if item?.kind === 'epub'} · 第 {ch + 1}／{chCount} 章{/if}</span>
-      <Reels frac={overall} spinning={playing} />
-    </div>
+  <footer class="deck" hidden={!prefs.deck || (!!err && !item)}>
+    {#if item?.audio || item?.kind === 'audio'}
+      <div class="window">
+        <span class="lbl">{side} 面{#if item?.kind === 'epub'} · {ch + 1}／{chCount}{/if}</span>
+        <Reels frac={overall} spinning={playing} />
+      </div>
+    {/if}
     <div class="time cond">
       {#if item?.audio}
         <b>{fmtTime(time)}</b>
         <span class="state" data-state={stateKey}>{stateName}</span>
         <span>{fmtTime(duration)}</span>
       {:else}
-        <b>第 {ch + 1}／{chCount} 章</b>
+        <b>{ch + 1}／{chCount}</b>
         <span class="state" data-state={stateKey}>{stateName}</span>
         <span>{Math.round(overall * 100)}%</span>
       {/if}
@@ -828,7 +832,7 @@
           {/if}
           {#each [...marks].sort((a, b) => a.ch - b.ch || a.start - b.start) as m (m.id)}
             <button class="mk" onclick={() => gotoMark(m)}>
-              <span class="where">第 {m.ch + 1} 章</span>
+              <span class="where">{item?.chapters?.[m.ch]?.title || `第 ${m.ch + 1} 段`}</span>
               <span class="q">{m.quote}</span>
               {#if m.note}<span class="n">{m.note}</span>{/if}
             </button>
@@ -966,9 +970,11 @@
   .ttl {
     flex: 1;
     min-width: 0;
+    min-height: 44px;
     text-align: left;
     font-weight: 700;
     font-size: 17px;
+    margin: -10px 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -978,15 +984,28 @@
     margin: -6px -10px -6px 0;
   }
   .tools button {
-    width: 40px;
+    position: relative;
+    width: 44px;
     height: 44px;
     display: grid;
     place-items: center;
     color: var(--tape-dim);
   }
-  .tools button[aria-pressed='true'] {
+  .tools button[aria-pressed='true'],
+  .tools button.off {
     color: var(--tape-ink);
     border-bottom: 2.5px solid currentColor;
+  }
+  /* 播放器收起來時還在播：鍵上亮一顆紅點，畫面上才看得到「正在播」 */
+  .tools button.live::after {
+    content: '';
+    position: absolute;
+    top: 9px;
+    right: 8px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--red);
   }
   .deck[hidden] {
     display: none;
@@ -1008,7 +1027,14 @@
   }
   .counter {
     display: flex;
+    align-items: center;
     gap: 2px;
+  }
+  .counter i {
+    font-style: normal;
+    font-size: 12px;
+    color: var(--tape-dim);
+    margin-right: 4px;
   }
   .counter b {
     font-weight: 700;
@@ -1340,8 +1366,8 @@
     font-size: 17px;
   }
   .keys .play {
-    background: var(--red);
-    border-color: var(--red);
+    background: var(--red-key);
+    border-color: var(--red-key);
     flex: 1.6;
   }
   .keys .play:active {
@@ -1502,6 +1528,7 @@
     gap: 6px;
     align-items: center;
     border: 1.5px solid var(--ink);
+    min-height: 44px;
     padding: 7px 12px;
     font-size: 14px;
   }

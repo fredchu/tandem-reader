@@ -15,10 +15,12 @@
   /* 外框五色：磁帶深褐、三色條、J 卡白 */
   --tape: #2a1c15;
   --tape-2: #3a2a21;
-  --tape-line: #6b5446;
+  --tape-line: #8e705d;
   --tape-ink: #d8c9bd;
   --tape-dim: #b3a194;
   --red: #e4572e;
+  /* 白字壓在紅底上的按鍵用深一階的紅，對比才到 4.5:1（原紅只有 3.7:1） */
+  --red-key: #c8461f;
   --yellow: #f2b705;
   --blue: #1d5fa8;
   --card: #ffffff;
@@ -47,7 +49,7 @@
 :root[data-theme='kraft'] {
   --tape: #3b2a1e;
   --tape-2: #4a3628;
-  --tape-line: #7a6150;
+  --tape-line: #9d7f6a;
   --card: #f3e9d2;
   --ink: #2b2118;
   --ink-2: #554536;
@@ -58,7 +60,7 @@
 :root[data-theme='night'] {
   --tape: #120c09;
   --tape-2: #1f1611;
-  --tape-line: #4a3a30;
+  --tape-line: #7a604f;
   --card: #1d1612;
   --ink: #e9dfd5;
   --ink-2: #c4b6a9;
@@ -72,7 +74,7 @@
 :root[data-theme='ink'] {
   --tape: #000;
   --tape-2: #111;
-  --tape-line: #333;
+  --tape-line: #606060;
   --card: #000;
   --ink: #d6d6d6;
   --ink-2: #b0b0b0;
@@ -86,7 +88,7 @@
 :root[data-theme='navy'] {
   --tape: #0c1624;
   --tape-2: #15243a;
-  --tape-line: #34496a;
+  --tape-line: #4e6e9f;
   --tape-ink: #d5deea;
   --tape-dim: #a3b2c7;
   --card: #132235;
@@ -109,6 +111,7 @@
   --tape-dim: #fff;
   --card: #fff;
   --red: #000;
+  --red-key: #000;
   --yellow: #000;
   --blue: #000;
   --ink: #000;

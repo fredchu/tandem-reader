@@ -53,7 +53,7 @@
   button {
     margin-top: 14px;
     width: 100%;
-    background: var(--red);
+    background: var(--red-key);
     color: #fff;
     padding: 11px;
     font-weight: 700;

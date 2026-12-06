@@ -21,6 +21,9 @@
 
 <div class="vp">
   <h3>主題</h3>
+  {#if prefs.eink}
+    <p class="note">電子紙模式一律黑白，主題要關掉電子紙模式才看得到。</p>
+  {:else}
   <div class="swatches" role="radiogroup" aria-label="主題">
     <button class="sw sys" class:on={prefs.theme === 'system'} role="radio" aria-checked={prefs.theme === 'system'} onclick={() => set('theme', 'system', false)}>
       <span class="chip" aria-hidden="true">
@@ -51,6 +54,7 @@
         {#each darks as t}<button class:on={prefs.darkTheme === t.id} onclick={() => set('darkTheme', t.id as Theme, false)}>{t.name}</button>{/each}
       </div>
     </div>
+  {/if}
   {/if}
   <label class="opt">
     <span>電子紙模式<small>Boox 這類閱讀器用：不動畫、純黑白、多一排翻頁鍵</small></span>
@@ -210,6 +214,11 @@
     font-size: 15px;
     color: var(--ink);
   }
+  .note {
+    padding: 4px 18px 10px;
+    font-size: 13px;
+    color: var(--ink-3);
+  }
   .opt small {
     display: block;
     font-size: 12px;
@@ -223,8 +232,9 @@
   }
   .seg button {
     min-height: 44px;
+    min-width: 44px;
     padding: 6px 12px;
-    font-size: 13.5px;
+    font-size: 14px;
     color: var(--ink);
   }
   .seg button.on {

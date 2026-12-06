@@ -65,7 +65,7 @@
     if (!lib) return ['全部']
     const count = new Map<string, number>()
     for (const it of lib.items) count.set(it.source, (count.get(it.source) ?? 0) + 1)
-    return ['全部', '有聲', ...[...count.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k), '手機裡']
+    return ['全部', '能聽的', ...[...count.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k), '手機裡']
   })
 
   const list = $derived.by(() => {
@@ -74,9 +74,9 @@
     return lib.items
       .filter((it) => {
         if (offlineOnly && !saved[it.id]) return false
-        if (tab === '有聲' && !it.audio) return false
+        if (tab === '能聽的' && !it.audio) return false
         if (tab === '手機裡' && !saved[it.id]) return false
-        if (tab !== '全部' && tab !== '有聲' && tab !== '手機裡' && it.source !== tab) return false
+        if (tab !== '全部' && tab !== '能聽的' && tab !== '手機裡' && it.source !== tab) return false
         const hay = (it.title + ' ' + it.author + ' ' + (it.category ?? '')).toLowerCase()
         return words.every((w) => hay.includes(w))
       })
@@ -189,7 +189,7 @@
     <button class="more" onclick={() => (limit += 60)}>再列 60 本（還有 {list.length - limit} 本）</button>
   {/if}
   {#if lib && !list.length}
-    <p class="banner">{q ? `找不到「${q}」。` : tab === '手機裡' ? '還沒有存到手機的書。打開一本書，在「顯示」裡按「存下來」。' : '這一格是空的。'}</p>
+    <p class="banner">{q ? `找不到「${q}」。` : tab === '手機裡' || offlineOnly ? '手機裡還沒有存書。連上網後打開一本書，在「顯示」裡按「存下來」，沒網路時就能讀。' : '這一格沒有書。換個分頁看看。'}</p>
   {/if}
 
   {#if now.id}
@@ -476,6 +476,7 @@
   }
   .more {
     display: block;
+    min-height: 44px;
     margin: 16px auto;
     padding: 10px 16px;
     border: 1.5px solid var(--tape-line);
@@ -562,6 +563,23 @@
     background: #fff;
     color: #000;
     border: 1.5px solid #000;
+  }
+  /* 電子紙把線條色都壓成黑：進度條的底和填色會一起變黑、書號變成白底白字，這裡改回看得出來 */
+  :global(:root[data-eink='true']) .jbar,
+  :global(:root[data-eink='true']) .tapebar {
+    height: 6px;
+    background: #fff;
+    border: 1px solid #000;
+  }
+  :global(:root[data-eink='true']) .jbar i,
+  :global(:root[data-eink='true']) .tapebar i {
+    background: #000;
+  }
+  :global(:root[data-eink='true']) .no {
+    color: #000;
+  }
+  :global(:root[data-eink='true']) .search {
+    border-color: #fff;
   }
   :global(:root[data-eink='true']) .l2,
   :global(:root[data-eink='true']) .p,
