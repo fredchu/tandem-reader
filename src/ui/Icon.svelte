@@ -40,6 +40,10 @@
     <path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><path d="M14 4.5h4v5h-4zM6 14.5h4v5H6z" />
   {:else if name === 'search'}
     <path d="M10.5 4a6.5 6.5 0 110 13 6.5 6.5 0 010-13zM15.5 15.5L20 20" />
+  {:else if name === 'zoom-in'}
+    <path d="M10.5 4a6.5 6.5 0 110 13 6.5 6.5 0 010-13zM15.5 15.5L20 20M7.5 10.5h6M10.5 7.5v6" />
+  {:else if name === 'zoom-out'}
+    <path d="M10.5 4a6.5 6.5 0 110 13 6.5 6.5 0 010-13zM15.5 15.5L20 20M7.5 10.5h6" />
   {:else if name === 'pair'}
     <path d="M3 8h8v8H3zM13 8h8v8h-8zM11 12h2" />
   {:else if name === 'phone'}

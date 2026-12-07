@@ -23,7 +23,11 @@
   let curSub = $state(-1)
   let toc = $state<HTMLOListElement>()
   let imageView = $state<{ src: string; alt: string } | null>(null)
-  let imageNatural = $state(false)
+  // 放大倍率用「第幾格」記：每格 1.25 倍，0 格＝縮到螢幕大小
+  const ZOOM_STEP = 1.25, ZOOM_MIN = -6, ZOOM_MAX = 10
+  let imageStep = $state(0)
+  let imageBaseW = 0
+  let imageZoom = $state<HTMLDivElement>()
   let imageClose = $state<HTMLButtonElement>()
   let imageToggle = $state<HTMLButtonElement>()
   let imageFocus: HTMLElement | null = null
@@ -33,10 +37,17 @@
       : el.getAttribute('href') || el.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || ''
     if (!src) return
     imageFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    imageNatural = false
+    imageStep = 0
     imageView = { src, alt: el.getAttribute('alt') || el.getAttribute('aria-label') || '圖片' }
     await tick()
     imageClose?.focus()
+  }
+  function zoomImage(to: number) {
+    const img = imageToggle?.querySelector('img')
+    if (!img) return
+    if (imageStep === 0) imageBaseW = img.clientWidth
+    if (!imageBaseW) return
+    imageStep = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, to))
   }
   function closeImage() {
     imageView = null
@@ -903,10 +914,18 @@
         e.preventDefault()
         e.stopPropagation()
         closeImage()
-      } else if (e.key === 'Tab') {
+      } else if (e.key === '+' || e.key === '=') {
         e.preventDefault()
-        if (document.activeElement === imageClose) imageToggle?.focus()
-        else imageClose?.focus()
+        zoomImage(imageStep + 1)
+      } else if (e.key === '-') {
+        e.preventDefault()
+        zoomImage(imageStep - 1)
+      } else if (e.key === 'Tab') {
+        // 焦點只在檢視器的按鈕之間轉
+        e.preventDefault()
+        const bs = [imageToggle, ...(imageZoom?.querySelectorAll('button') ?? [])].filter(Boolean) as HTMLElement[]
+        const i = bs.indexOf(document.activeElement as HTMLElement)
+        bs[(i + (e.shiftKey ? bs.length - 1 : 1)) % bs.length]?.focus()
       }
       return
     }
@@ -1205,14 +1224,19 @@
 {#if imageView}
   <!-- 點圖片以外的暗處關閉；鍵盤用 Esc 或關閉鈕，所以這裡不另設按鍵處理 -->
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="image-view" class:natural={imageNatural} role="dialog" aria-modal="true" aria-label={imageView.alt} tabindex="-1"
+  <div class="image-view" class:natural={imageStep !== 0} role="dialog" aria-modal="true" aria-label={imageView.alt} tabindex="-1"
     onclick={(e) => { if (e.target === e.currentTarget || (e.target as Element).classList.contains('image-stage')) closeImage() }}>
     <div class="image-stage">
-      <button class="image-toggle" bind:this={imageToggle} onclick={() => (imageNatural = !imageNatural)} aria-label={imageView.alt} aria-pressed={imageNatural}>
-        <img src={imageView.src} alt={imageView.alt} />
+      <button class="image-toggle" bind:this={imageToggle} onclick={() => zoomImage(imageStep === 0 ? 3 : 0)} aria-label={imageView.alt} aria-pressed={imageStep !== 0}>
+        <img src={imageView.src} alt={imageView.alt} style:width={imageStep !== 0 ? `${Math.round(imageBaseW * ZOOM_STEP ** imageStep)}px` : null} />
       </button>
     </div>
-    <button class="image-close" bind:this={imageClose} onclick={closeImage} aria-label="關閉">×</button>
+    <div class="image-tools" bind:this={imageZoom}>
+      <button onclick={() => zoomImage(imageStep - 1)} disabled={imageStep <= ZOOM_MIN} aria-label="縮小"><Icon name="zoom-out" /></button>
+      <span aria-live="polite">{Math.round(ZOOM_STEP ** imageStep * 100)}%</span>
+      <button onclick={() => zoomImage(imageStep + 1)} disabled={imageStep >= ZOOM_MAX} aria-label="放大"><Icon name="zoom-in" /></button>
+      <button bind:this={imageClose} onclick={closeImage} aria-label="關閉"><Icon name="close" /></button>
+    </div>
   </div>
 {/if}
 
@@ -1250,17 +1274,33 @@
   }
   .natural .image-toggle { cursor: zoom-out; }
   .natural .image-toggle img { max-width: none; max-height: none; }
-  .image-close {
+  .image-tools {
     position: fixed;
     top: max(12px, var(--safe-t));
     right: max(12px, var(--safe-r));
+    display: flex;
+    align-items: center;
+    border: 1px solid #000;
+    background: #fff;
+    color: #000;
+  }
+  .image-tools button {
+    display: grid;
+    place-items: center;
     width: 44px;
     height: 44px;
     padding: 0;
-    border: 1px solid currentColor;
-    background: #fff;
-    color: #000;
-    font-size: 28px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+  }
+  .image-tools button:disabled { opacity: .3; }
+  .image-tools button:last-child { border-left: 1px solid #000; }
+  .image-tools span {
+    min-width: 3.5em;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
   }
   :global(:root[data-eink='true']) .image-view { background: #fff; }
   :global(:root[data-eink='true']) .image-view :global(*) { transition: none; animation: none; }
