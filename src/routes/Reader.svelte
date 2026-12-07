@@ -71,10 +71,10 @@
       if (!entry || !scroller) return
       const box = scroller.getBoundingClientRect()
       const rect = entry.getBoundingClientRect()
-      const top = rect.top - box.top - scroller.clientTop
-      const bottom = rect.bottom - box.top - scroller.clientTop - scroller.clientHeight
-      if (top < 0 && bottom < 0) scroller.scrollTop += Math.max(top, bottom)
-      else if (top > 0 && bottom > 0) scroller.scrollTop += Math.min(top, bottom)
+      // 不在清單中間那六成裡就捲到正中間：貼在邊上只露半行，看不出是哪一節
+      const mid = rect.top + rect.height / 2 - box.top - scroller.clientTop
+      const h = scroller.clientHeight
+      if (mid < h * 0.2 || mid > h * 0.8) scroller.scrollTop += mid - h / 2
     })
     return () => { cancelled = true }
   })
@@ -608,7 +608,11 @@
       sel = null
       return
     }
-    if (contentImage) {
+    const hr = host.getBoundingClientRect()
+    const x = (e.clientX - hr.left) / hr.width
+    // 翻頁的版面：左右三成永遠是翻頁，壓在圖表上也一樣（整頁寬的圖會把翻頁區整個吃掉）；圖片只從中間點開
+    const turnZone = flow !== 'y' && (x < 0.3 || x > 0.7)
+    if (contentImage && !turnZone) {
       e.preventDefault()
       await openImage(contentImage)
       return
@@ -621,8 +625,6 @@
     // 翻頁的版面：點左三成、右三成翻頁，點中間開關邊欄（電子書閱讀器的慣例）；點到畫線還是打開畫線
     // 捲動版面：沒有聲音的書點中間也開關邊欄；有聲書點句子是「從這句開始唸」，保留
     if (picked) return void (picked = null)
-    const hr = host.getBoundingClientRect()
-    const x = (e.clientX - hr.left) / hr.width
     if (flow !== 'y') {
       if (x < 0.3) return page(flow === 'vrl' ? 1 : -1)
       if (x > 0.7) return page(flow === 'vrl' ? -1 : 1)
@@ -1228,7 +1230,12 @@
   {/if}
 
   {#if editing}
-    <div class="editor" role="dialog" aria-label="備註">
+    <!-- Esc 取消、⌘／Ctrl＋Enter 存：打字時全域按鍵不處理，所以在這裡接 -->
+    <div class="editor" role="dialog" aria-label="備註" tabindex="-1"
+      onkeydown={(e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); editing = null }
+        else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveNote() }
+      }}>
       <blockquote><span>{editing.mark?.quote ?? editing.draft?.quote}</span></blockquote>
       <!-- svelte-ignore a11y_autofocus -->
       <textarea bind:value={editing.text} rows="4" placeholder="寫下你的想法" autofocus></textarea>
@@ -1268,7 +1275,8 @@
     z-index: 1000;
     overflow: auto;
     overscroll-behavior: contain;
-    background: rgba(0, 0, 0, .85);
+    /* 磁帶的深褐，幾乎不透：底下的內文透出來會跟圖搶 */
+    background: rgba(42, 28, 21, .96);
   }
   .image-stage {
     position: relative;
@@ -1301,9 +1309,18 @@
     right: max(12px, var(--safe-r));
     display: flex;
     align-items: center;
-    border: 1px solid #000;
-    background: #fff;
-    color: #000;
+    border: 1.5px solid var(--tape-line);
+    background: var(--tape);
+    color: var(--card);
+  }
+  /* 手機：工具列放下面，單手拇指搆得到 */
+  @media (max-width: 600px) {
+    .image-tools {
+      top: auto;
+      bottom: max(12px, var(--safe-b));
+      right: 50%;
+      transform: translateX(50%);
+    }
   }
   .image-tools button {
     display: grid;
@@ -1316,10 +1333,13 @@
     color: inherit;
   }
   .image-tools button:disabled { opacity: .3; }
-  .image-tools button:last-child { border-left: 1px solid #000; }
+  .image-tools button:last-child { border-left: 1.5px solid var(--tape-line); }
   .image-tools span {
     min-width: 3.5em;
-    font-size: 13px;
+    font-family: var(--cond);
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: .06em;
     font-variant-numeric: tabular-nums;
     text-align: center;
   }
@@ -1652,7 +1672,7 @@
   .pin::after {
     content: '';
     position: absolute;
-    inset: -12px -4px -12px -10px;
+    inset: -12px -4px -12px -18px;
   }
   .chend {
     display: flex;
@@ -2022,6 +2042,8 @@
     gap: 12px;
     width: 100%;
     text-align: left;
+    align-items: center;
+    min-height: 44px;
     padding: 10px 18px;
     font-size: 15px;
     line-height: 1.45;
@@ -2047,7 +2069,8 @@
   .toc .subs .on {
     background: none;
     font-weight: 700;
-    box-shadow: inset 3px 0 0 var(--blue);
+    /* 「現在在這裡」用紅色，跟章節的「正在讀」同一個意思；藍色留給備註與章號 */
+    box-shadow: inset 3px 0 0 var(--red);
   }
   .mk {
     display: block;
@@ -2171,8 +2194,13 @@
     display: inline-flex;
     gap: 6px;
     align-items: center;
+    min-height: 44px;
     padding: 9px 14px;
     font-size: 15px;
+  }
+  /* 白底上的焦點框用藍色（同內文卡）；黃色會跟引文的螢光筆撞在一起 */
+  .editor :focus-visible {
+    outline-color: var(--blue);
   }
   .erow .primary {
     background: var(--blue);
