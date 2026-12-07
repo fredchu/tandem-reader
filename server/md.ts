@@ -37,6 +37,16 @@ export function imageMap(dir: string | null) {
 }
 
 const marked = new Marked({ gfm: true, breaks: false })
+// 刪除線只認兩個波浪號：中文常用單個 ~ 表示範圍（+2~2.5%、+3~6%），GFM 預設會把兩個範圍之間整段劃掉
+marked.use({
+  tokenizer: {
+    del(src) {
+      const m = /^~~(?=[^\s~])([\s\S]*?[^\s~])~~(?!~)/.exec(src)
+      if (m) return { type: 'del', raw: m[0], text: m[1], tokens: this.lexer.inlineTokens(m[1]) }
+      return undefined
+    },
+  },
+})
 
 // 優先取二、三級標題；沒有時，至少兩個一級標題才形成目錄
 export function addHeadingIds(html: string) {
