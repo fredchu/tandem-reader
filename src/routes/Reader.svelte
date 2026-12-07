@@ -218,6 +218,7 @@
       await book.loadCues()
       marks = book.marks = (cached ? await cachedJson<Mark[]>(`/api/marks/${id}`) : null) ?? (await freshMarks.catch(() => []))
       const pos = pickPos(it)
+      seenAt = pos?.at ?? 0
       if (mine && player.time) {
         await openAt(book.chapterOfCue(cueOf(player.time)), null)
         follow(cueOf(player.time), true)
@@ -303,9 +304,11 @@
     pins = book.paintMarks()
     tabY = -1
     if (pos?.cue != null && book.hasCue(pos.cue)) {
+      // 聲音那句只畫底色；畫面照「讀到哪個字」對：長段落的句子從前幾頁就開始，對句子會退回好幾頁
       cue = pos.cue
       const r = book.highlight(cue)
-      if (r) book.scrollToRange(r, 'center', false)
+      if (pos.off != null) book.scrollToOff(pos.off)
+      else if (r) book.scrollToRange(r, 'center', false)
       placeTab(r)
     } else if (pos?.off != null) {
       book.scrollToOff(pos.off)
@@ -435,12 +438,20 @@
     if (!p) return
     lastGood = p
     savePos(id, p, push)
+    seenAt = Math.max(seenAt, p.at)
+    moved = false
     lastLocal = Date.now()
     if (push) lastPush = Date.now()
   }
 
   // 只有使用者自己捲才算閱讀進度；程式捲動不算，免得蓋掉別台裝置的進度
+  // 這個畫面上次存檔後有沒有被讀過（捲動、翻頁、播放）。沒動過的畫面切走或關掉時不存，
+  // 免得另一個分頁或手機上停在舊位置的畫面，用「現在」的時間把別處新的進度蓋掉
+  let moved = false
+  // 這個畫面看過的最新進度時間：回到前景時，別處比它新才跳過去
+  let seenAt = 0
   const markUser = () => {
+    moved = true
     userScrollUntil = Date.now() + 6000
     userScrolledAt = Date.now()
     pending = -1
@@ -479,6 +490,7 @@
   const unsubTime = (t: number) => {
     now.time = t
     if (!mine || !book) return
+    if (playing) moved = true
     const i = cueOf(t)
     if (i !== cue) follow(i)
     if (Date.now() - lastLocal > 4000) save(Date.now() - lastPush > 20000)
@@ -802,20 +814,26 @@
   // ---------- 前景／背景 ----------
   async function onVis() {
     if (document.visibilityState === 'hidden') {
-      if (book && item) {
+      if (book && item && moved) {
         const p = currentPos()
         savePos(id, p, false)
         beacon(id, p)
+        seenAt = Math.max(seenAt, p.at)
+        moved = false
       }
       return
     }
     flush()
     if (playing || !book || !item) return
     // 回到前景：看別台裝置有沒有讀得更新
-    const s = await getJson<Pos>(`/api/progress/${id}`).catch(() => null)
+    // 比的是這個畫面自己看過的時間，不是手機裡的那份：同一個瀏覽器的另一個分頁也會寫手機裡那份
+    const r = await getJson<Pos>(`/api/progress/${id}`).catch(() => null)
     const l = localPos(id)
-    if (s?.at && (!l || s.at > l.at + 1000)) {
+    const s = r?.at && (!l || r.at >= l.at) ? r : l
+    if (s?.at && s.at > seenAt + 1000) {
       item.progress = s
+      seenAt = s.at
+      moved = false
       const c = item.audio && s.cue != null ? book.chapterOfCue(s.cue) : (s.ch ?? 0)
       await openAt(c, s)
       toast('跳到另一台裝置讀到的地方')
@@ -891,7 +909,7 @@
     document.addEventListener('selectionchange', onSelChange)
     addEventListener('online', onOnline)
     addEventListener('offline', onOnline)
-    addEventListener('pagehide', () => save(true))
+    addEventListener('pagehide', () => moved && save(true))
   })
   onDestroy(() => {
     sizeWatch.disconnect()
@@ -902,7 +920,7 @@
     clearTimeout(scrollTimer)
     clearTimeout(subTimer)
     clearTimeout(goodTimer)
-    if (book && item) save(true)
+    if (book && item && moved) save(true)
     if (player.onTime === unsubTime) player.onTime = (t) => (now.time = t)
     book?.destroy()
   })
