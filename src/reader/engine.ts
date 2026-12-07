@@ -38,6 +38,7 @@ export type Item = {
 export type Mark = { id: string; item: string; ch: number; start: number; end: number; quote: string; note: string | null; color: string; updated: number }
 
 const hasHL = typeof CSS !== 'undefined' && 'highlights' in CSS
+const PAGE_ANIM_MS = 200
 
 // 一本書的內容層：載章、對齊、畫底色、畫線、算位置。不管畫面長怎樣。
 export class Book {
@@ -284,20 +285,54 @@ export class Book {
   // 翻一頁（d＝+1 往後、-1 往前）
   // smooth：滑過去。直排翻頁要先量再遮半行，一律直接換
   private goal = -1
-  private goalAt = 0
+  private animFrame: number | null = null
+  private animTarget = 0
+  private animAxis: 'scrollLeft' | 'scrollTop' = 'scrollLeft'
+
+  // 停下動畫並直接到終點：停在半路會落在兩頁中間，接著翻頁時從半路四捨五入會少翻一頁
+  stopAnim() {
+    if (this.animFrame === null) return
+    cancelAnimationFrame(this.animFrame)
+    this.animFrame = null
+    this.host[this.animAxis] = this.animTarget
+  }
+
+  // 固定時間翻頁；連續翻頁時取消上一段，從目前位置滑向新目標
+  private animatePage(axis: 'scrollLeft' | 'scrollTop', target: number) {
+    // 接著上一段滑：只取消、不跳到上一段終點，畫面才不會頓一下
+    if (this.animFrame !== null) cancelAnimationFrame(this.animFrame)
+    const h = this.host
+    const from = h[axis]
+    const start = performance.now()
+    this.animTarget = target
+    this.animAxis = axis
+    const frame = (now: number) => {
+      const t = Math.min(1, (now - start) / PAGE_ANIM_MS)
+      h[axis] = t === 1 ? target : from + (target - from) * (1 - (1 - t) ** 3)
+      this.animFrame = t < 1 ? requestAnimationFrame(frame) : null
+    }
+    this.animFrame = requestAnimationFrame(frame)
+  }
+
   page(d: number, smooth = false) {
     const h = this.host
-    const behavior = smooth ? 'smooth' : 'auto'
-    if (this.flow === 'y') return h.scrollBy({ top: d * (h.clientHeight - 48), behavior })
+    if (!smooth) this.stopAnim()
+    if (this.flow === 'y') {
+      const delta = d * (h.clientHeight - 48)
+      if (!smooth) return h.scrollBy({ top: delta, behavior: 'auto' })
+      const from = this.animFrame !== null ? this.animTarget : h.scrollTop
+      return this.animatePage('scrollTop', Math.max(0, Math.min(h.scrollHeight - h.clientHeight, from + delta)))
+    }
     if (this.flow === 'vrl') return this.vrlPage(d)
     // 用「第幾頁」算目標位置：每次都從頭乘，不累加；累加的話小數點誤差一頁一頁疊上去，翻久了整欄會偏一邊
     // 滑動還沒停又翻一次：從上次要去的那頁接著算，不從滑到一半的位置算（不然會少翻一頁）
     const step = this.pageStep()
-    const from = smooth && Date.now() - this.goalAt < 600 && this.goal >= 0 ? this.goal : Math.round(h.scrollLeft / step)
+    const from = smooth && this.animFrame !== null && this.goal >= 0 ? this.goal : Math.round(h.scrollLeft / step)
     const max = Math.round((h.scrollWidth - h.clientWidth) / step)
     this.goal = Math.max(0, Math.min(max, from + d))
-    this.goalAt = Date.now()
-    h.scrollTo({ left: Math.round(this.goal * step), behavior })
+    const target = Math.round(this.goal * step)
+    if (smooth) this.animatePage('scrollLeft', target)
+    else h.scrollTo({ left: target, behavior: 'auto' })
   }
 
   // ---------- 直排翻頁：每頁都是完整的幾行，不切半行 ----------
@@ -443,6 +478,7 @@ export class Book {
   }
 
   destroy() {
+    this.stopAnim()
     if (!hasHL) return
     CSS.highlights.delete('now')
     CSS.highlights.delete('mark')

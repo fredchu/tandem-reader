@@ -592,6 +592,7 @@
   let hadSel = false
   let selGoneAt = 0
   function onPressDown() {
+    book?.stopAnim()
     hadSel = !!sel || getSelection()?.isCollapsed === false
   }
   function onSelChange() {
@@ -808,6 +809,7 @@
   // 單欄、雙欄：手指左右滑一下就翻一頁（原生的自由捲動會停在兩頁中間，所以關掉了）
   let touch0: { x: number; y: number; t: number } | null = null
   function onTouchStart(e: TouchEvent) {
+    book?.stopAnim()
     touch0 = flow === 'cols' && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null
   }
   function onTouchEnd(e: TouchEvent) {
