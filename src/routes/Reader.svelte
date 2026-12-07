@@ -22,6 +22,27 @@
   let ch = $state(0)
   let curSub = $state(-1)
   let toc = $state<HTMLOListElement>()
+  let imageView = $state<{ src: string; alt: string } | null>(null)
+  let imageNatural = $state(false)
+  let imageClose = $state<HTMLButtonElement>()
+  let imageToggle = $state<HTMLButtonElement>()
+  let imageFocus: HTMLElement | null = null
+
+  async function openImage(el: Element) {
+    const src = el instanceof HTMLImageElement ? el.currentSrc || (el.getAttribute('src') ? el.src : '')
+      : el.getAttribute('href') || el.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || ''
+    if (!src) return
+    imageFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    imageNatural = false
+    imageView = { src, alt: el.getAttribute('alt') || el.getAttribute('aria-label') || '圖片' }
+    await tick()
+    imageClose?.focus()
+  }
+  function closeImage() {
+    imageView = null
+    if (imageFocus?.isConnected) imageFocus.focus({ preventScroll: true })
+    imageFocus = null
+  }
 
   // 只捲目錄的容器，以 nearest 方式露出目前條目，不牽動內文或整頁
   $effect(() => {
@@ -540,6 +561,8 @@
     if (!book) return
     // 卡片上的提示列、按鍵自己處理，不當成點內文
     if ((e.target as Element).closest('button, input, label, [data-ui]')) return
+    const image = (e.target as Element).closest('img, image')
+    const contentImage = image && root.contains(image) ? image : null
     const a = (e.target as Element).closest('a')
     if (a) {
       const target = a.getAttribute('data-ch')
@@ -549,8 +572,9 @@
         await jumpToAnchor(Number(target), href.slice(1))
         return
       }
-      if (href.startsWith('#')) return
-      return
+      if (!contentImage) return
+      // 外部連結包著圖片：不管接下來是取消反白還是看圖，都不跳去外部網頁
+      e.preventDefault()
     }
     if (getSelection()?.isCollapsed === false) return
     if (hadSel || Date.now() - selGoneAt < 500) {
@@ -558,6 +582,11 @@
       selGoneAt = 0
       getSelection()?.removeAllRanges()
       sel = null
+      return
+    }
+    if (contentImage) {
+      e.preventDefault()
+      await openImage(contentImage)
       return
     }
     const m = book.markAtPoint(e.clientX, e.clientY)
@@ -861,6 +890,19 @@
   })
 
   function onKey(e: KeyboardEvent) {
+    // 圖片開著時只操作檢視器，不讓按鍵傳到閱讀器
+    if (imageView) {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        closeImage()
+      } else if (e.key === 'Tab') {
+        e.preventDefault()
+        if (document.activeElement === imageClose) imageToggle?.focus()
+        else imageClose?.focus()
+      }
+      return
+    }
     if ((e.target as HTMLElement).closest('input,textarea')) return
     if (e.key === ' ' && item?.audio) {
       e.preventDefault()
@@ -1116,7 +1158,7 @@
           <ViewPanel {canColumns} zh={bookVertical || item?.lang === 'zh' || item?.lang === 'bi'} onlayout={relayout} />
         {:else}
           <ol class="toc" bind:this={toc}>
-            {#each item?.kind === 'epub' ? item.chapters : [{ title: item?.title ?? '', chars: 0, subs: undefined }] as c, i}
+            {#each item && (item.kind === 'epub' || item.kind === 'md') ? item.chapters : [{ title: item?.title ?? '', chars: 0, subs: undefined }] as c, i}
               {#if c.title || c.chars > 200}
                 <li>
                   <button data-ch={i} class:on={i === ch} onclick={() => (rememberJump(), gotoCh(i))}>
@@ -1153,7 +1195,69 @@
   {/if}
 </div>
 
+{#if imageView}
+  <!-- 點圖片以外的暗處關閉；鍵盤用 Esc 或關閉鈕，所以這裡不另設按鍵處理 -->
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div class="image-view" class:natural={imageNatural} role="dialog" aria-modal="true" aria-label={imageView.alt} tabindex="-1"
+    onclick={(e) => { if (e.target === e.currentTarget || (e.target as Element).classList.contains('image-stage')) closeImage() }}>
+    <div class="image-stage">
+      <button class="image-toggle" bind:this={imageToggle} onclick={() => (imageNatural = !imageNatural)} aria-label={imageView.alt} aria-pressed={imageNatural}>
+        <img src={imageView.src} alt={imageView.alt} />
+      </button>
+    </div>
+    <button class="image-close" bind:this={imageClose} onclick={closeImage} aria-label="關閉">×</button>
+  </div>
+{/if}
+
 <style>
+  .image-view {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: rgba(0, 0, 0, .85);
+  }
+  .image-stage {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 100%;
+    min-height: 100%;
+    width: max-content;
+    padding: 12px;
+    box-sizing: border-box;
+  }
+  .image-toggle {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+  }
+  .image-toggle img {
+    display: block;
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    object-fit: contain;
+  }
+  .natural .image-toggle { cursor: zoom-out; }
+  .natural .image-toggle img { max-width: none; max-height: none; }
+  .image-close {
+    position: fixed;
+    top: max(12px, var(--safe-t));
+    right: max(12px, var(--safe-r));
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid currentColor;
+    background: #fff;
+    color: #000;
+    font-size: 28px;
+  }
+  :global(:root[data-eink='true']) .image-view { background: #fff; }
+  :global(:root[data-eink='true']) .image-view :global(*) { transition: none; animation: none; }
+
   .deckapp {
     height: 100dvh;
     /* 手機橫拿時，左右避開瀏海與圓角 */

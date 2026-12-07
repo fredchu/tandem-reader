@@ -4,7 +4,7 @@ import { join, relative, basename, extname, dirname, resolve, sep } from 'node:p
 import type { Config, Source } from './config.ts'
 import type { Dbs } from './db.ts'
 import { readMeta, readEntry, docText, forget, anchorId } from './epub.ts'
-import { readMd, mdTitle } from './md.ts'
+import { readMd, mdTitle, renderMd, addHeadingIds } from './md.ts'
 import { parseVtt, titleKey, cjkRatio, coarseAlign, norm, cleanTitle, isSimplified } from '../shared/text.ts'
 
 export type ScanState = { running: boolean; startedAt: number; done: number; total: number; lastFinished: number; error: string | null; step: string }
@@ -101,10 +101,11 @@ function scanMd(file: string, src: Source, id: string): VersionRow {
   const published = doc.fm.published_at ?? doc.fm.published ?? doc.fm.created
   const added = published ? Date.parse(String(published).replace(' ', 'T') + (String(published).length <= 10 ? 'T00:00:00+08:00' : ':00+08:00')) || statSync(file).mtimeMs : statSync(file).mtimeMs
   const title = mdTitle(doc, file)
+  const { subs } = addHeadingIds(renderMd(doc.body, null))
   return {
     id, kind: 'md', path: file, source: src.path, sourceLabel: top, category: cat,
     title, author, lang: cjkRatio(doc.body.slice(0, 3000)) > 0.3 ? 'zh' : 'en', identifier: String(doc.fm.source ?? ''),
-    cover: null, added: Math.floor(added), meta: JSON.stringify({ description: doc.fm.description ?? '', chars: doc.fm.char_count ?? null, sourceUrl: doc.fm.source ?? null, simplified: isSimplified(doc.body.slice(0, 6000)) }),
+    cover: null, added: Math.floor(added), meta: JSON.stringify({ tocV: 2, ...(subs.length ? { subs } : {}), description: doc.fm.description ?? '', chars: doc.fm.char_count ?? null, sourceUrl: doc.fm.source ?? null, simplified: isSimplified(doc.body.slice(0, 6000)) }),
   }
 }
 
@@ -166,7 +167,7 @@ export async function runScan(cfg: Config, db: Dbs) {
         const id = vid(hash)
         seen.add(id)
         const prev = exists.get(id) as { path: string; meta: string } | undefined
-        if (!prev || prev.path !== j.file || (j.src.type === 'epub' && JSON.parse(prev.meta).tocV !== 2)) {
+        if (!prev || prev.path !== j.file || ((j.src.type === 'epub' || j.src.type === 'md') && JSON.parse(prev.meta).tocV !== 2)) {
           let row: VersionRow
           if (j.src.type === 'epub') row = await scanEpub(j.file, j.src, id)
           else if (j.src.type === 'md') row = scanMd(j.file, j.src, id)

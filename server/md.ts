@@ -1,7 +1,7 @@
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { parse } from 'yaml'
 import { Marked } from 'marked'
-import { cleanTags } from './epub.ts'
+import { cleanTags, decodeEntities } from './epub.ts'
 
 export type MdDoc = { fm: Record<string, unknown>; body: string }
 
@@ -38,6 +38,34 @@ export function imageMap(dir: string | null) {
 
 const marked = new Marked({ gfm: true, breaks: false })
 
+// 優先取二、三級標題；沒有時，至少兩個一級標題才形成目錄
+export function addHeadingIds(html: string) {
+  const heading = /<h([1-6])\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)<\/h\1\s*>/gi
+  const headings = [...html.matchAll(heading)]
+  const levels = headings.some((m) => m[1] === '2' || m[1] === '3') ? ['2', '3']
+    : headings.filter((m) => m[1] === '1').length >= 2 ? ['1'] : []
+  const idAttr = /(?:^|\s)id\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i
+  // 只收標籤裡的 id：內文提到 id=sec-1 不算
+  const used = new Set([...html.matchAll(/<[a-z][^>]*?\sid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)].map((m) => decodeEntities(m[1] ?? m[2] ?? m[3])))
+  const subs: { title: string; id: string }[] = []
+  let seq = 0
+  html = html.replace(heading, (tag, level: string, attrs: string, text: string) => {
+    if (!levels.includes(level)) return tag
+    // 只有圖片或空白的標題（剪藏常見的橫幅）不進目錄
+    const title = decodeEntities(text.replace(/<[^>]+>/g, '')).trim()
+    if (!title) return tag
+    const existing = attrs.match(idAttr)
+    let id = existing ? decodeEntities(existing[1] ?? existing[2] ?? existing[3]) : ''
+    if (!existing) {
+      do { id = `sec-${++seq}` } while (used.has(id))
+      used.add(id)
+    }
+    subs.push({ title, id })
+    return existing ? tag : `<h${level}${attrs} id="${id}">${text}</h${level}>`
+  })
+  return { html, subs }
+}
+
 export function renderMd(body: string, imgDir: string | null) {
   const map = imageMap(imgDir)
   const src = body
@@ -45,7 +73,8 @@ export function renderMd(body: string, imgDir: string | null) {
     .replace(/!\[\[([^\]]+)\]\]/g, '')
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
     .replace(/\[\[([^\]]+)\]\]/g, '$1')
-  let html = cleanTags(marked.parse(src) as string)
+  // HTML 註解看不到，也不該讓註解裡的標題進目錄
+  let html = cleanTags(marked.parse(src) as string).replace(/<!--[\s\S]*?-->/g, '')
   html = html
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<(iframe|object|embed|form)[\s\S]*?(<\/\1>|\/>)/gi, '')
@@ -57,7 +86,7 @@ export function renderMd(body: string, imgDir: string | null) {
       return `<img${a}src="${s}"${b} loading="lazy" decoding="async" referrerpolicy="no-referrer">`
     })
     .replace(/<a\s+href="(https?:[^"]+)"/gi, '<a href="$1" target="_blank" rel="noopener"')
-  return html
+  return addHeadingIds(html).html
 }
 
 export function mdTitle(doc: MdDoc, file: string) {
