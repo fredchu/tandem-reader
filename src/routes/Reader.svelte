@@ -1648,11 +1648,11 @@
     padding: 3px 5px;
     line-height: 1.2;
   }
-  /* 看起來小，手指點的範圍放大到 44 × 44 */
+  /* 看起來小，手指點的範圍放大；右邊只多 4 點，伸出卡片右緣會讓整頁能左右滑 */
   .pin::after {
     content: '';
     position: absolute;
-    inset: -12px -10px;
+    inset: -12px -4px -12px -10px;
   }
   .chend {
     display: flex;
@@ -2268,6 +2268,10 @@
   }
   .deckapp[data-indent='off'] .bk :global(p) {
     text-indent: 0 !important;
+  }
+  /* 上下捲動不該能左右滑：備註小按鈕的點擊範圍會伸出內文右緣，把整頁撐寬幾點（表格、程式碼自己有橫向捲動） */
+  .deckapp[data-flow='y'] .card {
+    overflow-x: hidden;
   }
   /* 窄欄（手機）兩端對齊會把中文字距拉開：照書本時改靠左；雙欄與電子紙不受影響 */
   .deckapp[data-flow='y'] .card,
