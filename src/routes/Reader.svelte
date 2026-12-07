@@ -661,9 +661,10 @@
       editing = { mark: null, draft, text: '' }
       return
     }
-    await createMark(draft, null)
+    // 先收掉反白再畫：iPhone 在反白還在時畫上的螢光標記，收掉反白後不會重畫，要點別處才出現
     getSelection()?.removeAllRanges()
     sel = null
+    await createMark(draft, null)
   }
   async function createMark(d: { start: number; end: number; quote: string }, note: string | null) {
     const body = { item: id, ch, start: d.start, end: d.end, quote: d.quote, note, color: 'line' }
@@ -672,6 +673,8 @@
     const { id: mid } = await r.json()
     marks = book!.marks = [...marks, { ...body, id: mid, updated: Date.now() } as Mark]
     pins = book!.paintMarks()
+    // 下一個畫面再畫一次：iPhone 有時不會因為標記改變而重畫
+    requestAnimationFrame(() => book && (pins = book.paintMarks()))
   }
   async function saveNote() {
     if (!editing || !book) return
@@ -682,9 +685,9 @@
       if (!r?.ok) return toast('備註沒存到，檢查網路後再試一次')
       marks = book.marks = marks.map((x) => (x.id === m.id ? { ...x, note: text || null } : x))
     } else if (editing.draft) {
-      await createMark(editing.draft, text || null)
       getSelection()?.removeAllRanges()
       sel = null
+      await createMark(editing.draft, text || null)
     }
     pins = book.paintMarks()
     editing = null
