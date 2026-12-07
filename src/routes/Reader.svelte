@@ -479,7 +479,12 @@
     rememberJump()
     if (n !== ch) await openAt(n, null)
     const el = id ? root.querySelector(`[id="${CSS.escape(id)}"]`) : null
-    if (el) el.scrollIntoView({ block: 'start' })
+    // 用引擎捲動：雙欄要對齊整頁、直排要對齊行，瀏覽器內建的 scrollIntoView 會停在兩頁中間
+    if (el) {
+      const r = document.createRange()
+      r.selectNodeContents(el)
+      book.scrollToRange(r, 'top', false)
+    }
     save(true)
   }
 
