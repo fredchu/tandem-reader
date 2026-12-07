@@ -15,8 +15,10 @@ Read an ebook and listen to its audiobook at the same time. Tandem shows the boo
 - **Highlights and notes**, per user. **畫線與備註**，每個人分開。
 - **Ratings** — optional average ratings from Hardcover on the shelf (see [Book ratings](#book-ratings--書的評分)).
   **評分**：可選擇在書櫃顯示 Hardcover 的平均評分（見下方〈書的評分〉）。
-- **Layouts** — vertical Chinese (vertical-rl) with clean page turns, two-column paging on wide screens, scrolling everywhere else.
-  **版面**：中文直排（翻頁不切半行）、寬螢幕雙欄左右翻、其他上下捲。
+- **Layouts** — vertical Chinese (vertical-rl) with clean page turns, two-column paging on wide screens, single-column paging on phones (never cuts a line in half, and text selection works on iPhone), scrolling everywhere else.
+  **版面**：中文直排（翻頁不切半行）、寬螢幕雙欄左右翻、手機單欄翻頁（不切半行，iPhone 也能正常選字）、其他上下捲。
+- **Contents and images** — the table of contents lists sub-sections, for books and Markdown articles alike, and marks the one you are reading; tap any image to view it enlarged.
+  **目錄與圖片**：目錄列出小節（電子書和 Markdown 文章都有），並標出正在讀的那一節；點任何圖片都能放大看。
 - **Themes** — five themes (two light, three dark) plus "follow system", and an e-ink mode (pure black and white, no animation, page buttons).
   **主題**：五個主題（兩淺三深）加「跟隨系統」，另有電子紙模式（純黑白、不動畫、翻頁鍵）。
 - **Typography options** — font size, line height, typeface (sans, serif, kai — Noto Serif TC and LXGW WenKai TC are bundled), margins, line length, paragraph spacing, indent, alignment.
