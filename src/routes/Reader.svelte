@@ -627,6 +627,7 @@
   function onSelChange() {
     const was = sel
     sel = book?.selectionMark() ?? null
+    book?.hideNow(!!sel)
     if (sel) picked = null
     else if (was) selGoneAt = Date.now()
   }

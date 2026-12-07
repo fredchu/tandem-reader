@@ -59,6 +59,7 @@ export class Book {
   // 版面方向：y＝上下捲；cols＝雙欄左右翻；vrl＝直排（由右往左）
   flow: 'y' | 'cols' | 'vrl' = 'y'
   private hlNow: Range | null = null
+  private nowHidden = false
   private bodyClasses: string[] = []
   private loadSeq = 0
 
@@ -173,8 +174,16 @@ export class Book {
     if (this.hlNow) forceRepaint(this.hlNow)
     CSS.highlights.delete('now')
     this.hlNow = r
-    if (r) CSS.highlights.set('now', new Highlight(r))
+    if (r && !this.nowHidden) CSS.highlights.set('now', new Highlight(r))
     return r
+  }
+
+  // 選字時先收起「正在唸」的底色：iPhone 上這層底色在，系統就不畫選取範圍和把手（12-07 實機）
+  hideNow(hide: boolean) {
+    if (!hasHL || hide === this.nowHidden) return
+    this.nowHidden = hide
+    if (hide) CSS.highlights.delete('now')
+    else if (this.hlNow) CSS.highlights.set('now', new Highlight(this.hlNow))
   }
 
   // 畫面上某一點對到第幾段聲音
