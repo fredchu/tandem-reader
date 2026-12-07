@@ -1,5 +1,15 @@
 # Changelog ／ 更新紀錄
 
+## 0.6.0 - 2026-12-07
+
+### Features ／ 功能
+- The image viewer has zoom-out and zoom-in buttons that change the size by 25% per press, with the current percentage shown between them; the + and - keys work too. Tapping the image switches between fit-to-screen and about twice that. Before, it only switched to the image's own size, so a small image that already fit the screen did not change at all.
+  圖片檢視加了縮小鏡和放大鏡按鈕，每按一次縮放 25%，中間顯示目前比例；鍵盤的 + 和 - 也可以。點圖片本身會在「螢幕大小」和「約兩倍」之間切換。以前只會切到圖片原本的大小，本來就放得進螢幕的小圖點了完全沒變化。
+
+### Fixes ／ 修正
+- The quote at the top of the note editor is highlighted on every line, not just the last one.
+  備註框上方的引文每一行都畫上螢光筆，不再只有最後一行。
+
 ## 0.5.0 - 2026-12-07
 
 ### Features ／ 功能
