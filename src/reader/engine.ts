@@ -308,11 +308,17 @@ export class Book {
   private goal = -1
   private animFrame: number | null = null
   private animDone: (() => void) | null = null
+  // 單欄翻頁的滑入動畫：底下是直的長頁面，但看起來要像左右翻
+  private slide: Animation | null = null
   private animTarget = 0
   private animAxis: 'scrollLeft' | 'scrollTop' = 'scrollLeft'
 
   // 停下動畫並直接到終點：停在半路會落在兩頁中間，接著翻頁時從半路四捨五入會少翻一頁
   stopAnim() {
+    // 滑入動畫直接跳到終點；遮罩在滑之前就算好了，不用重算
+    const slide = this.slide
+    this.slide = null
+    slide?.finish()
     if (this.animFrame === null) return
     cancelAnimationFrame(this.animFrame)
     this.animFrame = null
@@ -375,12 +381,22 @@ export class Book {
         this.clip()
         return
       }
+      h.scrollTop = target
+      this.clip()
+      // 先換到新的一頁，再讓它從旁邊滑進來：往後翻從右邊進、往前翻從左邊進
       if (smooth) {
-        h.scrollTop = from
-        this.animatePage('scrollTop', target, () => this.clip())
-      } else {
-        h.scrollTop = target
-        this.clip()
+        const w = this.host.clientWidth
+        const slide = this.root.animate([{ transform: `translateX(${d > 0 ? w : -w}px)` }, { transform: 'none' }], {
+          duration: PAGE_ANIM_MS,
+          easing: 'cubic-bezier(0.215, 0.61, 0.355, 1)',
+        })
+        this.slide = slide
+        // 結束通知會晚一點才到：已經被打斷或換成下一段動畫的，就不要動
+        slide.onfinish = () => {
+          if (this.slide !== slide) return
+          this.slide = null
+          this.clip()
+        }
       }
       return
     }
@@ -475,9 +491,9 @@ export class Book {
   }
   clip() {
     if (this.flow === 'page') {
+      // 新的一頁正在滑進來：遮罩已經在滑之前算好，文字在動時量會量錯，滑完再算
+      if (this.slide) return
       this.host.style.clipPath = ''
-      // Do not cut moving text; the animation completion hook re-clips it.
-      if (this.animFrame !== null) return
       // 卡片上下留白也會露出內容：頂端遮到被切那行的底，底部遮到被切那行的頂
       const e = this.pageEdges()
       const top = this.lineAtY(e.top)

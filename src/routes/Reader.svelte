@@ -851,11 +851,9 @@
     const dy = t.clientY - touch0.y
     const quick = Date.now() - touch0.t < 800
     touch0 = null
-    const horizontal = Math.abs(dx) >= 45 && Math.abs(dx) >= Math.abs(dy) * 1.5
-    const vertical = flow === 'page' && Math.abs(dy) >= 45 && Math.abs(dy) > Math.abs(dx) * 1.5
-    if (!quick || (!horizontal && !vertical)) return
+    if (!quick || Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.5) return
     if (getSelection()?.isCollapsed === false || hadSel) return
-    page((vertical ? dy : dx) < 0 ? 1 : -1)
+    page(dx < 0 ? 1 : -1)
     markUser()
   }
   // 單欄翻頁：圖片晚到會讓整篇上下移，這頁就切到半行；回到這頁開頭那個字重新對齊
