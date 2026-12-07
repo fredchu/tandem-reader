@@ -1189,7 +1189,7 @@
 
   {#if editing}
     <div class="editor" role="dialog" aria-label="備註">
-      <blockquote>{editing.mark?.quote ?? editing.draft?.quote}</blockquote>
+      <blockquote><span>{editing.mark?.quote ?? editing.draft?.quote}</span></blockquote>
       <!-- svelte-ignore a11y_autofocus -->
       <textarea bind:value={editing.text} rows="4" placeholder="寫下你的想法" autofocus></textarea>
       <div class="erow">
@@ -2082,7 +2082,12 @@
     color: var(--ink-2);
     max-height: 5.6em;
     overflow: hidden;
+  }
+  /* 螢光筆塗在每一行字上（塗在整塊上只會塗到最後一行），同邊欄畫線清單 */
+  .editor blockquote > span {
     background: linear-gradient(transparent 62%, var(--mark-bg) 62%);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
   }
   .editor textarea {
     display: block;
