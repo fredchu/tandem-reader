@@ -20,6 +20,32 @@
   let styleHost: HTMLElement
   let book = $state.raw<Book | null>(null)
   let ch = $state(0)
+  let curSub = $state(-1)
+  let toc = $state<HTMLOListElement>()
+
+  // 只捲目錄的容器，以 nearest 方式露出目前條目，不牽動內文或整頁
+  $effect(() => {
+    const visible = sheet === 'toc' || (wide && !sheet)
+    const chapter = ch
+    const sub = curSub
+    const list = toc
+    if (!visible || !list) return
+    let cancelled = false
+    tick().then(() => {
+      if (cancelled) return
+      const chapterEntry = list.querySelector<HTMLElement>(`button[data-ch="${chapter}"].on`)
+      const entry = sub >= 0 ? chapterEntry?.parentElement?.querySelector<HTMLElement>('.subs .on') : chapterEntry
+      const scroller = list.parentElement
+      if (!entry || !scroller) return
+      const box = scroller.getBoundingClientRect()
+      const rect = entry.getBoundingClientRect()
+      const top = rect.top - box.top - scroller.clientTop
+      const bottom = rect.bottom - box.top - scroller.clientTop - scroller.clientHeight
+      if (top < 0 && bottom < 0) scroller.scrollTop += Math.max(top, bottom)
+      else if (top > 0 && bottom > 0) scroller.scrollTop += Math.min(top, bottom)
+    })
+    return () => { cancelled = true }
+  })
   let chFrac = $state(0)
   let cue = $state(-1)
   let loading = $state(true)
@@ -233,6 +259,7 @@
   async function openAt(n: number, pos: Pos | null) {
     if (!book) return
     loading = true
+    curSub = -1
     anchor = -1 // 換章了，舊章的位置不能拿來對
     const ok = await book.show(n)
     loading = false
@@ -254,6 +281,7 @@
       book.frac = pos.frac
     }
     updateFrac()
+    updateCurSub()
   }
 
   // 決定這一章用哪種方向：直排（照書本或手動）＞雙欄（螢幕夠寬）＞上下捲
@@ -278,6 +306,23 @@
   // 改了字級、版面等設定：記住讀到哪，重排後回到同一處
   let anchor = -1
   let anchorTimer = 0
+  let subTimer = 0
+  function updateCurSub() {
+    const subs = item?.chapters[ch]?.subs
+    if (!book || loading || book.ch !== ch || !subs?.length) {
+      curSub = -1
+      return
+    }
+    let current = -1
+    const off = book.topPos().off
+    for (let j = 0; j < subs.length; j++) {
+      const el = root.querySelector(`[id="${CSS.escape(subs[j].id)}"]`)
+      if (!el) continue
+      const start = book.elementOffset(el)
+      if (start >= 0 && start <= off) current = j
+    }
+    curSub = current
+  }
   async function relayout() {
     if (!book) return
     const tp = flow === 'cols' && anchor >= 0 ? { off: anchor } : book.topPos()
@@ -372,6 +417,8 @@
   let goodTimer = 0
   function onScroll() {
     updateFrac()
+    clearTimeout(subTimer)
+    subTimer = window.setTimeout(updateCurSub, 120)
     clearTimeout(goodTimer)
     goodTimer = window.setTimeout(rememberPos, 150)
     if (flow === 'cols') {
@@ -486,6 +533,7 @@
       book.scrollToRange(r, 'top', false)
     }
     save(true)
+    updateCurSub()
   }
 
   async function onClick(e: MouseEvent) {
@@ -803,6 +851,7 @@
     removeEventListener('online', onOnline)
     removeEventListener('offline', onOnline)
     clearTimeout(scrollTimer)
+    clearTimeout(subTimer)
     clearTimeout(goodTimer)
     if (book && item) save(true)
     if (player.onTime === unsubTime) player.onTime = (t) => (now.time = t)
@@ -1064,17 +1113,17 @@
           {/if}
           <ViewPanel {canColumns} zh={bookVertical || item?.lang === 'zh' || item?.lang === 'bi'} onlayout={relayout} />
         {:else}
-          <ol class="toc">
+          <ol class="toc" bind:this={toc}>
             {#each item?.kind === 'epub' ? item.chapters : [{ title: item?.title ?? '', chars: 0, subs: undefined }] as c, i}
               {#if c.title || c.chars > 200}
                 <li>
-                  <button class:on={i === ch} onclick={() => (rememberJump(), gotoCh(i))}>
+                  <button data-ch={i} class:on={i === ch} onclick={() => (rememberJump(), gotoCh(i))}>
                     <span class="cond">{String(i + 1).padStart(2, '0')}</span>{c.title || `第 ${i + 1} 段`}
                   </button>
                   {#if c.subs?.length}
                     <ol class="subs">
-                      {#each c.subs as sub}
-                        <li><button onclick={() => { if (!wide) sheet = ''; return jumpToAnchor(i, sub.id) }}>{sub.title}</button></li>
+                      {#each c.subs as sub, j}
+                        <li><button class:on={i === ch && j === curSub} onclick={() => { if (!wide) sheet = ''; return jumpToAnchor(i, sub.id) }}>{sub.title}</button></li>
                       {/each}
                     </ol>
                   {/if}
@@ -1820,6 +1869,11 @@
   .toc .on {
     background: var(--now-bg);
     font-weight: 700;
+  }
+  .toc .subs .on {
+    background: none;
+    font-weight: 700;
+    box-shadow: inset 3px 0 0 var(--blue);
   }
   .mk {
     display: block;

@@ -265,6 +265,12 @@ export class Book {
     this.host.scrollLeft = 0
   }
 
+  // 元素開頭在整章文字索引中的位置，不受排版方向影響
+  elementOffset(el: Element) {
+    if (!this.ix || !this.root.contains(el)) return -1
+    return offsetAt(this.ix, el, 0)
+  }
+
   topPos() {
     if (!this.ix) return { off: 0, ctx: '', frac: 0 }
     const frac = this.frac
