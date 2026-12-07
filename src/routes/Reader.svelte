@@ -627,8 +627,7 @@
   function onSelChange() {
     const was = sel
     sel = book?.selectionMark() ?? null
-    if (sel) book?.hideNow(true)
-    else if (was) book?.hideNow(false)
+    book?.hideNow(!!sel)
     if (sel) picked = null
     else if (was) selGoneAt = Date.now()
   }
@@ -839,27 +838,11 @@
   // 只看視窗的話雙欄的翻頁寬度會停在舊值，畫面就卡在兩頁中間，看起來像三欄
   // 單欄、雙欄：手指左右滑一下就翻一頁（原生的自由捲動會停在兩頁中間，所以關掉了）
   let touch0: { x: number; y: number; t: number } | null = null
-  // iPhone 長按選字：正在唸的底色在手指按下時還在，系統就不畫選取範圍和把手（12-07 實機）。
-  // 選取成立後才收已經太晚，所以按住 0.35 秒沒動就先收；系統約 0.5 秒才判定長按
-  let pressTimer = 0
-  function endPress() {
-    clearTimeout(pressTimer)
-    pressTimer = 0
-    // 等 selectionchange 進來再看：沒選到字就把底色放回去
-    setTimeout(() => { if (!sel) book?.hideNow(false) }, 80)
-  }
-  function onTouchMove() {
-    if (pressTimer) endPress()
-    markUser()
-  }
   function onTouchStart(e: TouchEvent) {
     book?.stopAnim()
-    clearTimeout(pressTimer)
-    pressTimer = item?.audio && e.touches.length === 1 ? window.setTimeout(() => book?.hideNow(true), 350) : 0
     touch0 = flow === 'cols' && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null
   }
   function onTouchEnd(e: TouchEvent) {
-    endPress()
     if (!touch0) return
     const t = e.changedTouches[0]
     const dx = t.clientX - touch0.x
@@ -986,7 +969,7 @@
 
   <!-- 點擊綁在整張內文卡：雙欄中間的欄距、上下留白也要能點（點中間開邊欄、點兩側翻頁） -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-  <main class="card" bind:this={host} onclick={onClick} onpointerdown={onPressDown} onscroll={onScroll} ontouchstart={onTouchStart} ontouchmove={onTouchMove} ontouchend={onTouchEnd} aria-busy={loading}>
+  <main class="card" bind:this={host} onclick={onClick} onpointerdown={onPressDown} onscroll={onScroll} ontouchstart={onTouchStart} ontouchmove={markUser} ontouchend={onTouchEnd} aria-busy={loading}>
     {#if lowAlign && item?.audio}
       <p class="notice" data-ui>原文和聲音對不太起來（{Math.round((item.audio.alignRate ?? 0) * 100)}%），先用逐字稿顯示。可到「配對」換一本原文。</p>
     {/if}
