@@ -571,7 +571,10 @@ export class Book {
       // 對齊到整頁，不要停在兩欄中間
       const step = this.pageStep()
       const target = this.host.scrollLeft + rr.left - hr.left
-      this.host.scrollTo({ left: Math.round(Math.floor((target + 1) / step) * step), behavior })
+      // 欄數是單數時，最後一頁只能捲到差半頁的地方：落在那一段就直接捲到底，不然最後一欄永遠看不到、進度停在半路
+      const max = this.host.scrollWidth - this.host.clientWidth
+      const left = target >= max - 1 ? max : Math.round(Math.floor((target + 1) / step) * step)
+      this.host.scrollTo({ left, behavior })
     } else {
       const dx = where === 'top' ? rr.right - hr.right + 30 : rr.right - hr.right + hr.width * 0.3
       this.host.scrollBy({ left: dx, behavior: 'auto' })
