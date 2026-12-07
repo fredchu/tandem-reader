@@ -362,7 +362,7 @@ export class Book {
     }
     if (this.flow === 'page') {
       this.stopAnim()
-      this.host.style.clipPath = ''
+      this.root.style.clipPath = ''
       const e = this.pageEdges()
       const height = e.bottom - e.top
       const from = h.scrollTop
@@ -484,7 +484,7 @@ export class Book {
   private visTop = 0
   private visBottom = 0
   private alignPage() {
-    this.host.style.clipPath = ''
+    this.root.style.clipPath = ''
     const e = this.pageEdges()
     const cut = this.lineAtY(e.top)
     if (cut) this.host.scrollTop += cut.top - e.top
@@ -494,20 +494,27 @@ export class Book {
       // 新的一頁正在滑進來：遮罩已經在滑之前算好，文字在動時量會量錯，滑完再算
       if (this.slide) return
       this.host.style.clipPath = ''
+      this.root.style.clipPath = ''
       // 卡片上下留白也會露出內容：頂端遮到被切那行的底，底部遮到被切那行的頂
       const e = this.pageEdges()
       const top = this.lineAtY(e.top)
       const bottom = this.lineAtY(e.bottom)
       this.visTop = top ? top.bottom : e.top
       this.visBottom = bottom ? bottom.top : e.bottom
-      this.host.style.clipPath = `inset(${Math.max(0, this.visTop - e.top0)}px 0 ${Math.max(0, e.bottom0 - this.visBottom)}px 0)`
+      // 遮罩套在內文上，不套在卡片上：套卡片會連白底一起遮掉，文字看起來貼著上下邊緣（12-07 實機）
+      const rr = this.root.getBoundingClientRect()
+      const t = Math.ceil(this.visTop - rr.top)
+      const b = Math.floor(this.visBottom - rr.top)
+      this.root.style.clipPath = `polygon(-100vw ${t}px, 200vw ${t}px, 200vw ${b}px, -100vw ${b}px)`
       return
     }
     if (this.flow !== 'vrl') {
       this.host.style.clipPath = ''
+      this.root.style.clipPath = ''
       return
     }
     this.host.style.clipPath = '' // 被遮住的地方點不到東西，量之前先拿掉
+    this.root.style.clipPath = ''
     const e = this.edges()
     const cut = this.lineAcross(e.l)
     this.vrlEdge = cut ? cut.right : 0
