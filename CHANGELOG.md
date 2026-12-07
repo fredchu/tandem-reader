@@ -1,5 +1,19 @@
 # Changelog ／ 更新紀錄
 
+## 0.6.1 - 2026-12-07
+
+### Fixes ／ 修正
+- Two-column view reaches the last page. With an odd number of columns the last page is half a page short, and Next stopped one page early in Chromium browsers, so the last column never showed and progress stuck around 80%. Reopening the book or resizing the window also landed one page early.
+  雙欄可以翻到最後一頁了。欄數是單數時最後一頁只有半頁，在 Chromium 核心的瀏覽器按「下一頁」會停在倒數第二頁，最後一欄看不到、進度卡在八成左右。重新打開或調整視窗大小也會退回前一頁。
+- A tab or phone left open at an older spot no longer overwrites newer progress when it is hidden or closed: it saves only if you read in it since its last save. When it comes back to the foreground it jumps to the newer position instead.
+  停在舊位置的分頁或手機，切走或關掉時不會再蓋掉別處比較新的進度：上次存檔後有在它上面讀過才存。它回到前景時會跳到比較新的位置。
+- Reopening an article with audio goes back to the exact place you were reading, not the start of the sentence being read aloud, which can be several pages earlier.
+  有聲音的文章重新打開時，回到你讀到的那個字，不再退回正在唸的那一句的開頭（長句可能從好幾頁前就開始）。
+- On iPhone, a new highlight shows its yellow right away instead of after tapping somewhere else.
+  iPhone 上畫線後，黃色底色馬上出現，不用再點別的地方。
+- In Markdown articles only double tildes make strikethrough, so ranges written with a single ~ (like +2~2.5%) are no longer struck out.
+  Markdown 文章只有兩個波浪號才是刪除線，用單個 ~ 寫的範圍（像 +2~2.5%）不會再被劃掉。
+
 ## 0.6.0 - 2026-12-07
 
 ### Features ／ 功能
