@@ -237,7 +237,7 @@ function itemDetail(user: string, id: string) {
       cueMap: map ? JSON.parse(map.map) : null, alignRate: map?.rate ?? null,
     }
   }
-  const chapters = v.kind === 'epub' ? m.chapters.map((c: any) => ({ title: c.title, chars: c.chars })) : [{ title: v.title, chars: 0 }]
+  const chapters = v.kind === 'epub' ? m.chapters.map((c: any) => ({ title: c.title, chars: c.chars, ...(c.subs ? { subs: c.subs } : {}) })) : [{ title: v.title, chars: 0 }]
   const lowAlign = audio && audio.alignRate !== null && audio.alignRate < 0.5
   const succ = db.user.prepare('select old from successors where new = ?').all(v.id) as { old: string }[]
   const settings = db.user.prepare('select json from settings where user = ? and id = ?').get(user, v.id) as { json: string } | undefined

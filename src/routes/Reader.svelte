@@ -474,6 +474,15 @@
   }
 
   // ---------- 點內文 ----------
+  async function jumpToAnchor(n: number, id: string) {
+    if (!book) return
+    rememberJump()
+    if (n !== ch) await openAt(n, null)
+    const el = id ? root.querySelector(`[id="${CSS.escape(id)}"]`) : null
+    if (el) el.scrollIntoView({ block: 'start' })
+    save(true)
+  }
+
   async function onClick(e: MouseEvent) {
     if (!book) return
     // 卡片上的提示列、按鍵自己處理，不當成點內文
@@ -484,12 +493,7 @@
       const href = a.getAttribute('href') ?? ''
       if (target != null) {
         e.preventDefault()
-        rememberJump()
-        const n = Number(target)
-        if (n !== ch) await openAt(n, null)
-        const el = href.length > 1 ? root.querySelector(`[id="${CSS.escape(href.slice(1))}"]`) : null
-        if (el) el.scrollIntoView({ block: 'start' })
-        save(true)
+        await jumpToAnchor(Number(target), href.slice(1))
         return
       }
       if (href.startsWith('#')) return
@@ -650,8 +654,8 @@
     if (!book) return
     markUser()
     // 翻到章尾再往後＝下一章；章首再往前＝上一章的最後一頁
-    if (d > 0 && book.frac > 0.995 && ch < chCount - 1) return gotoCh(ch + 1)
-    if (d < 0 && book.frac < 0.005 && ch > 0) {
+    if (d > 0 && book.atEnd() && ch < chCount - 1) return gotoCh(ch + 1)
+    if (d < 0 && book.atStart() && ch > 0) {
       await gotoCh(ch - 1)
       book.frac = 1
       return updateFrac()
@@ -1056,12 +1060,19 @@
           <ViewPanel {canColumns} zh={bookVertical || item?.lang === 'zh' || item?.lang === 'bi'} onlayout={relayout} />
         {:else}
           <ol class="toc">
-            {#each item?.kind === 'epub' ? item.chapters : [{ title: item?.title ?? '', chars: 0 }] as c, i}
+            {#each item?.kind === 'epub' ? item.chapters : [{ title: item?.title ?? '', chars: 0, subs: undefined }] as c, i}
               {#if c.title || c.chars > 200}
                 <li>
                   <button class:on={i === ch} onclick={() => (rememberJump(), gotoCh(i))}>
                     <span class="cond">{String(i + 1).padStart(2, '0')}</span>{c.title || `第 ${i + 1} 段`}
                   </button>
+                  {#if c.subs?.length}
+                    <ol class="subs">
+                      {#each c.subs as sub}
+                        <li><button onclick={() => { if (!wide) sheet = ''; return jumpToAnchor(i, sub.id) }}>{sub.title}</button></li>
+                      {/each}
+                    </ol>
+                  {/if}
                 </li>
               {/if}
             {/each}
@@ -1786,6 +1797,15 @@
     padding: 10px 18px;
     font-size: 15px;
     line-height: 1.45;
+  }
+  .toc .subs {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 18px;
+  }
+  .toc .subs button {
+    font-size: 13px;
+    color: var(--ink-2);
   }
   .toc .cond {
     color: var(--blue);

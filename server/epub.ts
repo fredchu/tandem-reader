@@ -111,7 +111,47 @@ const text = (v: unknown): string => {
   return ''
 }
 
-export type Spine = { href: string; title: string }
+type TocEntry = { title: string; subs?: { title: string; frag: string }[] }
+export type Spine = { href: string } & TocEntry
+
+// 同一檔案第一筆保留為章名，其後帶錨點的項目才是小節
+function addTocEntry(toc: Map<string, TocEntry>, src: string, title: string, tocHref: string) {
+  const hash = src.indexOf('#')
+  const path = hash < 0 ? src : src.slice(0, hash)
+  let frag = hash < 0 ? '' : src.slice(hash + 1)
+  try {
+    frag = decodeURIComponent(frag)
+  } catch {
+    // 編碼壞了就照原樣
+  }
+  const href = path ? posix.join(posix.dirname(tocHref), decodeURIComponent(path)) : tocHref
+  const entry = toc.get(href)
+  if (!entry) toc.set(href, { title })
+  else if (frag) (entry.subs ??= []).push({ title, frag })
+}
+
+export function parseNavToc(navHtml: string, navHref: string): Map<string, TocEntry> {
+  const toc = new Map<string, TocEntry>()
+  const part = navHtml.match(/<nav[^>]*toc[^>]*>([\s\S]*?)<\/nav>/i)?.[1] ?? navHtml
+  for (const m of part.matchAll(/<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi)) {
+    if (m[2]) addTocEntry(toc, m[2], decodeEntities(m[3].replace(/<[^>]+>/g, '')).trim(), navHref)
+  }
+  return toc
+}
+
+export function parseNcxToc(ncxHtml: string, ncxHref: string): Map<string, TocEntry> {
+  const toc = new Map<string, TocEntry>()
+  const doc = xml.parse(ncxHtml)
+  const walk = (pts: unknown) => {
+    for (const p of arr<Record<string, any>>(pts as any)) {
+      const src = String(p.content?.src ?? '')
+      if (src) addTocEntry(toc, src, text(p.navLabel?.text).trim(), ncxHref)
+      walk(p.navPoint)
+    }
+  }
+  walk(doc?.ncx?.navMap?.navPoint)
+  return toc
+}
 export type BookMeta = {
   title: string
   author: string
@@ -149,36 +189,27 @@ export async function readMeta(file: string): Promise<BookMeta> {
     if (it && /html/.test(it.type)) spine.push({ href: it.href, title: '' })
   }
   // 目錄名稱：EPUB3 nav 或 EPUB2 ncx，對回 spine
-  const titles = new Map<string, string>()
+  let toc = new Map<string, TocEntry>()
   const nav = [...items.values()].find((i) => i.props.includes('nav'))
   try {
     if (nav) {
       const html = (await readEntry(file, nav.href))?.toString('utf8') ?? ''
-      const tocPart = html.match(/<nav[^>]*toc[^>]*>([\s\S]*?)<\/nav>/i)?.[1] ?? html
-      for (const m of tocPart.matchAll(/<a[^>]*href="([^"#]+)[^"]*"[^>]*>([\s\S]*?)<\/a>/gi)) {
-        const href = posix.join(posix.dirname(nav.href), decodeURIComponent(m[1]))
-        if (!titles.has(href)) titles.set(href, decodeEntities(m[2].replace(/<[^>]+>/g, '')).trim())
-      }
+      toc = parseNavToc(html, nav.href)
     } else {
       const ncx = [...items.values()].find((i) => i.type === 'application/x-dtbncx+xml')
       if (ncx) {
         const buf = await readEntry(file, ncx.href)
-        const doc = xml.parse(buf?.toString('utf8') ?? '')
-        const walk = (pts: unknown) => {
-          for (const p of arr<Record<string, any>>(pts as any)) {
-            const src = String(p.content?.src ?? '').split('#')[0]
-            const href = posix.join(posix.dirname(ncx.href), decodeURIComponent(src))
-            if (src && !titles.has(href)) titles.set(href, text(p.navLabel?.text).trim())
-            walk(p.navPoint)
-          }
-        }
-        walk(doc?.ncx?.navMap?.navPoint)
+        toc = parseNcxToc(buf?.toString('utf8') ?? '', ncx.href)
       }
     }
   } catch {
     // 目錄壞了就算了，章名留空
   }
-  for (const s of spine) s.title = titles.get(s.href) ?? ''
+  for (const s of spine) {
+    const entry = toc.get(s.href)
+    s.title = entry?.title ?? ''
+    if (entry?.subs?.length) s.subs = entry.subs
+  }
   const creator = arr(md.creator).map(text).filter(Boolean).join('、')
   return {
     title: text(arr(md.title)[0]).trim(),
@@ -253,7 +284,8 @@ export function sanitizeDoc(html: string, docHref: string, fileUrl: (p: string) 
 }
 
 export function anchorId(docHref: string, id: string) {
-  return 'a-' + Buffer.from(docHref).toString('base64url').slice(-10) + '-' + id.replace(/[^\w-]/g, '_')
+  // 保留各國文字：只換成底線的話，等長的中文錨點會撞名
+  return 'a-' + Buffer.from(docHref).toString('base64url').slice(-10) + '-' + id.replace(/[^\p{L}\p{N}_-]/gu, '_')
 }
 
 // 書的樣式只管書：每個選擇器前面加範圍，html／body 換成範圍本身；@import 拿掉（由呼叫端展開）

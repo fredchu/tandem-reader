@@ -15,7 +15,7 @@ export type Item = {
   bilingual: boolean
   imageBook: boolean
   simplified: boolean
-  chapters: { title: string; chars: number }[]
+  chapters: { title: string; chars: number; subs?: { title: string; id: string }[] }[]
   audio: null | {
     id: string
     title: string
@@ -229,6 +229,19 @@ export class Book {
     }
     const max = h.scrollWidth - h.clientWidth
     return max > 0 ? Math.abs(h.scrollLeft) / max : 1
+  }
+  // 一屏放得下的章節同時是章首與章尾
+  atStart() {
+    const h = this.host
+    const max = this.flow === 'y' ? h.scrollHeight - h.clientHeight : h.scrollWidth - h.clientWidth
+    const distance = this.flow === 'y' ? h.scrollTop : Math.abs(h.scrollLeft)
+    return max <= 0 || distance / max < 0.005
+  }
+  atEnd() {
+    const h = this.host
+    const max = this.flow === 'y' ? h.scrollHeight - h.clientHeight : h.scrollWidth - h.clientWidth
+    const distance = this.flow === 'y' ? h.scrollTop : Math.abs(h.scrollLeft)
+    return max <= 0 || distance / max > 0.995
   }
   set frac(f: number) {
     const h = this.host

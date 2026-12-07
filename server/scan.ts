@@ -3,7 +3,7 @@ import { createReadStream, readdirSync, statSync, existsSync, readFileSync } fro
 import { join, relative, basename, extname, dirname, resolve, sep } from 'node:path'
 import type { Config, Source } from './config.ts'
 import type { Dbs } from './db.ts'
-import { readMeta, readEntry, docText, forget } from './epub.ts'
+import { readMeta, readEntry, docText, forget, anchorId } from './epub.ts'
 import { readMd, mdTitle } from './md.ts'
 import { parseVtt, titleKey, cjkRatio, coarseAlign, norm, cleanTitle, isSimplified } from '../shared/text.ts'
 
@@ -65,7 +65,7 @@ async function scanEpub(file: string, src: Source, id: string): Promise<VersionR
   let textLen = 0
   let bilingual = false
   let images = 0
-  const chapters: { href: string; title: string; chars: number }[] = []
+  const chapters: { href: string; title: string; chars: number; subs?: { title: string; id: string }[] }[] = []
   let sample = ''
   for (const s of m.spine) {
     const buf = await readEntry(file, s.href)
@@ -75,7 +75,10 @@ async function scanEpub(file: string, src: Source, id: string): Promise<VersionR
     const t = norm(docText(html))
     if (sample.length < 6000) sample += t.slice(0, 2000)
     textLen += t.length
-    chapters.push({ href: s.href, title: s.title, chars: t.length })
+    // href 原樣存入章節，與內文 API 傳給 sanitizeDoc 的 ch.href 一致
+    chapters.push({ href: s.href, title: s.title, chars: t.length,
+      ...(s.subs?.length ? { subs: s.subs.map(({ title, frag }) => ({ title, id: anchorId(s.href, frag) })) } : {}),
+    })
   }
   forget(file)
   const imageBook = textLen < 2000 && images > 20
@@ -84,7 +87,7 @@ async function scanEpub(file: string, src: Source, id: string): Promise<VersionR
     id, kind: 'epub', path: file, source: src.path, sourceLabel: src.label ?? '書', category: null,
     title: m.title || basename(file, '.epub'), author: m.author, lang: bilingual ? 'bi' : zhChars ? 'zh' : (m.lang || 'en'),
     identifier: m.identifier, cover: m.cover, added: Math.floor(statSync(file).mtimeMs),
-    meta: JSON.stringify({ chapters, opfDir: m.opfDir, bilingual, imageBook, textLen, rawLang: m.lang, simplified: isSimplified(sample) }),
+    meta: JSON.stringify({ tocV: 2, chapters, opfDir: m.opfDir, bilingual, imageBook, textLen, rawLang: m.lang, simplified: isSimplified(sample) }),
   }
 }
 
@@ -155,15 +158,15 @@ export async function runScan(cfg: Config, db: Dbs) {
     for (const r of db.catalog.prepare('select id, path from versions').all() as { id: string; path: string }[]) oldByPath.set(r.path, r.id)
     const upsert = db.catalog.prepare(`insert or replace into versions (id, kind, path, source, sourceLabel, category, title, author, lang, identifier, cover, added, meta)
       values (@id, @kind, @path, @source, @sourceLabel, @category, @title, @author, @lang, @identifier, @cover, @added, @meta)`)
-    const exists = db.catalog.prepare('select path from versions where id = ?')
+    const exists = db.catalog.prepare('select path, meta from versions where id = ?')
     for (const j of jobs) {
       try {
         const hash = await fingerprint(db, j.vtt ?? j.file)
         // 音檔的網址版本另外帶音檔自己的大小與修改時間（見規劃第九之八節）
         const id = vid(hash)
         seen.add(id)
-        const prev = exists.get(id) as { path: string } | undefined
-        if (!prev || prev.path !== j.file) {
+        const prev = exists.get(id) as { path: string; meta: string } | undefined
+        if (!prev || prev.path !== j.file || (j.src.type === 'epub' && JSON.parse(prev.meta).tocV !== 2)) {
           let row: VersionRow
           if (j.src.type === 'epub') row = await scanEpub(j.file, j.src, id)
           else if (j.src.type === 'md') row = scanMd(j.file, j.src, id)
