@@ -276,8 +276,10 @@ export class Book {
     if (this.flow !== 'cols') return
     const h = this.host
     const step = this.pageStep()
+    const end = h.scrollWidth - h.clientWidth
+    if (h.scrollLeft >= end - 1) return // 停在最後（可能差半頁）就留著，對回整頁會退到前一頁
     const x = Math.round(Math.round(h.scrollLeft / step) * step)
-    if (Math.abs(x - h.scrollLeft) > 1) h.scrollLeft = x
+    if (Math.abs(x - h.scrollLeft) > 1) h.scrollLeft = Math.min(end, x)
   }
   resetScroll() {
     this.stopAnim()
@@ -404,10 +406,13 @@ export class Book {
     // 用「第幾頁」算目標位置：每次都從頭乘，不累加；累加的話小數點誤差一頁一頁疊上去，翻久了整欄會偏一邊
     // 滑動還沒停又翻一次：從上次要去的那頁接著算，不從滑到一半的位置算（不然會少翻一頁）
     const step = this.pageStep()
-    const from = smooth && this.animFrame !== null && this.goal >= 0 ? this.goal : Math.round(h.scrollLeft / step)
-    const max = Math.round((h.scrollWidth - h.clientWidth) / step)
+    // 欄數是單數時，最遠只捲得到差半頁的地方（例如 2.48 頁）：那裡也算一頁，要無條件進位，
+    // 四捨五入會把它丟掉，最後一欄永遠翻不到
+    const end = h.scrollWidth - h.clientWidth
+    const max = Math.max(0, Math.ceil((end - 1) / step))
+    const from = smooth && this.animFrame !== null && this.goal >= 0 ? this.goal : Math.abs(h.scrollLeft) >= end - 1 ? max : Math.round(h.scrollLeft / step)
     this.goal = Math.max(0, Math.min(max, from + d))
-    const target = Math.round(this.goal * step)
+    const target = Math.min(end, Math.round(this.goal * step))
     if (smooth) this.animatePage('scrollLeft', target)
     else h.scrollTo({ left: target, behavior: 'auto' })
   }
