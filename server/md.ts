@@ -73,8 +73,8 @@ export function renderMd(body: string, imgDir: string | null) {
     .replace(/!\[\[([^\]]+)\]\]/g, '')
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
     .replace(/\[\[([^\]]+)\]\]/g, '$1')
-  // HTML 註解看不到，也不該讓註解裡的標題進目錄
-  let html = cleanTags(marked.parse(src) as string).replace(/<!--[\s\S]*?-->/g, '')
+  // HTML 註解看不到，也不該讓註解裡的標題進目錄。要在清理之前拿掉：拿掉後前後的字會接起來
+  let html = cleanTags((marked.parse(src) as string).replace(/<!--[\s\S]*?-->/g, ''))
   html = html
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<(iframe|object|embed|form)[\s\S]*?(<\/\1>|\/>)/gi, '')
@@ -86,7 +86,8 @@ export function renderMd(body: string, imgDir: string | null) {
       return `<img${a}src="${s}"${b} loading="lazy" decoding="async" referrerpolicy="no-referrer">`
     })
     .replace(/<a\s+href="(https?:[^"]+)"/gi, '<a href="$1" target="_blank" rel="noopener"')
-  return addHeadingIds(html).html
+  // 所有改寫做完再清一次：清理一定是最後一步，改寫拼出來的東西也要過一遍
+  return cleanTags(addHeadingIds(html).html)
 }
 
 export function mdTitle(doc: MdDoc, file: string) {

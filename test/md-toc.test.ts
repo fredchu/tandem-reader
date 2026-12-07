@@ -64,3 +64,14 @@ test('註解裡的標題、只有圖片的標題不進目錄；內文的 id= 不
   assert.deepEqual(addHeadingIds(html).subs, [{ title: '第一節', id: 'sec-1' }, { title: '第二節', id: 'sec-2' }])
   assert.doesNotMatch(html, /草稿/)
 })
+
+// 50ab4e1 的漏洞：引號裡的 <h2> 被加上 id="…"，引號提前關掉，裡面的標籤跑出來變成真的標籤
+test('引號裡的標題被加編號後，跑出來的標籤也要被清掉', () => {
+  const cases = [
+    '<p title="<h2 a><b onmouseover=alert(1)>hi</b></h2>">t</p>\n\n## 節',
+    '<img src="https://example.com/a.jpg" o<!-- -->nerror=alert(1)>',
+  ]
+  for (const src of cases) {
+    for (const tag of renderMd(src, null).match(/<[a-z][^>]*>/gi) ?? []) assert.doesNotMatch(tag, /\son\w+\s*=/i, tag)
+  }
+})
