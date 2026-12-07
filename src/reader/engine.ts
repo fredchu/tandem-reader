@@ -57,7 +57,7 @@ export class Book {
   marks: Mark[] = []
   s2t: ((s: string) => string) | null = null
   // 版面方向：y＝上下捲；cols＝雙欄左右翻；vrl＝直排（由右往左）
-  flow: 'y' | 'cols' | 'vrl' = 'y'
+  flow: 'y' | 'cols' | 'vrl' | 'page' = 'y'
   private hlNow: Range | null = null
   private bodyClasses: string[] = []
   private loadSeq = 0
@@ -224,7 +224,7 @@ export class Book {
   // 本章捲到幾成（0～1），三種方向都通用
   get frac() {
     const h = this.host
-    if (this.flow === 'y') {
+    if (this.flow === 'y' || this.flow === 'page') {
       const max = h.scrollHeight - h.clientHeight
       return max > 0 ? h.scrollTop / max : 1
     }
@@ -234,19 +234,31 @@ export class Book {
   // 一屏放得下的章節同時是章首與章尾
   atStart() {
     const h = this.host
-    const max = this.flow === 'y' ? h.scrollHeight - h.clientHeight : h.scrollWidth - h.clientWidth
-    const distance = this.flow === 'y' ? h.scrollTop : Math.abs(h.scrollLeft)
+    const vertical = this.flow === 'y' || this.flow === 'page'
+    const max = vertical ? h.scrollHeight - h.clientHeight : h.scrollWidth - h.clientWidth
+    const distance = vertical ? h.scrollTop : Math.abs(h.scrollLeft)
+    if (this.flow === 'page') return max <= 1 || distance <= 2
     return max <= 0 || distance / max < 0.005
   }
   atEnd() {
     const h = this.host
-    const max = this.flow === 'y' ? h.scrollHeight - h.clientHeight : h.scrollWidth - h.clientWidth
-    const distance = this.flow === 'y' ? h.scrollTop : Math.abs(h.scrollLeft)
+    const vertical = this.flow === 'y' || this.flow === 'page'
+    const max = vertical ? h.scrollHeight - h.clientHeight : h.scrollWidth - h.clientWidth
+    const distance = vertical ? h.scrollTop : Math.abs(h.scrollLeft)
+    // 單欄翻頁：瀏覽器常把最底停在差一像素的地方，比例容差在長章又太寬，會吃掉最後幾行
+    if (this.flow === 'page') return max <= 1 || distance >= max - 2
     return max <= 0 || distance / max > 0.995
   }
   set frac(f: number) {
     const h = this.host
-    if (this.flow === 'y') h.scrollTop = f * (h.scrollHeight - h.clientHeight)
+    if (this.flow === 'y' || this.flow === 'page') {
+      if (this.flow === 'page') this.stopAnim()
+      h.scrollTop = f * (h.scrollHeight - h.clientHeight)
+      if (this.flow === 'page') {
+        if (f < 0.999) this.alignPage()
+        this.clip()
+      }
+    }
     else {
       const x = f * (h.scrollWidth - h.clientWidth)
       h.scrollLeft = this.flow === 'vrl' ? -x : x
@@ -255,6 +267,12 @@ export class Book {
   }
   // 單欄、雙欄：停在兩頁中間的話，對回最近的整頁
   snap() {
+    if (this.flow === 'page') {
+      this.stopAnim()
+      this.alignPage()
+      this.clip()
+      return
+    }
     if (this.flow !== 'cols') return
     const h = this.host
     const step = this.pageStep()
@@ -262,8 +280,11 @@ export class Book {
     if (Math.abs(x - h.scrollLeft) > 1) h.scrollLeft = x
   }
   resetScroll() {
+    this.stopAnim()
     this.host.scrollTop = 0
     this.host.scrollLeft = 0
+    // 捲回開頭不一定會觸發捲動事件，遮罩要在這裡重算
+    this.clip()
   }
 
   // 元素開頭在整章文字索引中的位置，不受排版方向影響
@@ -286,6 +307,7 @@ export class Book {
   // smooth：滑過去。直排翻頁要先量再遮半行，一律直接換
   private goal = -1
   private animFrame: number | null = null
+  private animDone: (() => void) | null = null
   private animTarget = 0
   private animAxis: 'scrollLeft' | 'scrollTop' = 'scrollLeft'
 
@@ -295,21 +317,30 @@ export class Book {
     cancelAnimationFrame(this.animFrame)
     this.animFrame = null
     this.host[this.animAxis] = this.animTarget
+    const done = this.animDone
+    this.animDone = null
+    done?.()
   }
 
   // 固定時間翻頁；連續翻頁時取消上一段，從目前位置滑向新目標
-  private animatePage(axis: 'scrollLeft' | 'scrollTop', target: number) {
+  private animatePage(axis: 'scrollLeft' | 'scrollTop', target: number, done: (() => void) | null = null) {
     // 接著上一段滑：只取消、不跳到上一段終點，畫面才不會頓一下
     if (this.animFrame !== null) cancelAnimationFrame(this.animFrame)
     const h = this.host
     const from = h[axis]
     const start = performance.now()
+    this.animDone = done
     this.animTarget = target
     this.animAxis = axis
     const frame = (now: number) => {
       const t = Math.min(1, (now - start) / PAGE_ANIM_MS)
       h[axis] = t === 1 ? target : from + (target - from) * (1 - (1 - t) ** 3)
       this.animFrame = t < 1 ? requestAnimationFrame(frame) : null
+      if (t === 1) {
+        const complete = this.animDone
+        this.animDone = null
+        complete?.()
+      }
     }
     this.animFrame = requestAnimationFrame(frame)
   }
@@ -322,6 +353,36 @@ export class Book {
       if (!smooth) return h.scrollBy({ top: delta, behavior: 'auto' })
       const from = this.animFrame !== null ? this.animTarget : h.scrollTop
       return this.animatePage('scrollTop', Math.max(0, Math.min(h.scrollHeight - h.clientHeight, from + delta)))
+    }
+    if (this.flow === 'page') {
+      this.stopAnim()
+      this.host.style.clipPath = ''
+      const e = this.pageEdges()
+      const height = e.bottom - e.top
+      const from = h.scrollTop
+      let target: number
+      if (d > 0) {
+        const cut = this.lineAtY(e.bottom)
+        target = from + Math.max(40, Math.round((cut?.top ?? e.bottom) - e.top))
+      } else {
+        h.scrollTop = from - Math.max(40, Math.round(height))
+        this.alignPage()
+        target = Math.min(from - 40, h.scrollTop)
+      }
+      target = Math.max(0, Math.min(Math.max(0, h.scrollHeight - h.clientHeight), target))
+      if (Math.abs(target - from) < 1) {
+        h.scrollTop = from
+        this.clip()
+        return
+      }
+      if (smooth) {
+        h.scrollTop = from
+        this.animatePage('scrollTop', target, () => this.clip())
+      } else {
+        h.scrollTop = target
+        this.clip()
+      }
+      return
     }
     if (this.flow === 'vrl') return this.vrlPage(d)
     // 用「第幾頁」算目標位置：每次都從頭乘，不累加；累加的話小數點誤差一頁一頁疊上去，翻久了整欄會偏一邊
@@ -362,7 +423,70 @@ export class Book {
     }
     return best
   }
-  vrlClip() {
+  private pageEdges() {
+    const r = this.host.getBoundingClientRect()
+    const cs = getComputedStyle(this.host)
+    return {
+      left: r.left + (parseFloat(cs.paddingLeft) || 0),
+      right: r.right - (parseFloat(cs.paddingRight) || 0),
+      top: r.top + (parseFloat(cs.paddingTop) || 0),
+      bottom: r.bottom - (parseFloat(cs.paddingBottom) || 0),
+      top0: r.top,
+      bottom0: r.bottom,
+    }
+  }
+  // 單欄翻頁：某條橫線上被切到的那一行（沒有就 null）。
+  // 只量元素自己的文字行與圖片：段落、區塊容器的外框蓋好幾行，量到它會把整段當成一行。
+  // 比半頁還高的（大圖）不算，翻頁時整頁跳過去。
+  private lineAtY(y: number) {
+    const e = this.pageEdges()
+    const half = (e.bottom - e.top) / 2
+    let best: DOMRect | null = null
+    const seen = new Set<Element>()
+    const rg = document.createRange()
+    for (let x = e.left + 10; x < e.right - 10; x += 24) {
+      // elementsFromPoint 會穿過蓋在上面的面板、提示列，挑內文裡最深的那個
+      const el = document.elementsFromPoint(x, y).find((n) => n !== this.root && this.root.contains(n))
+      if (!el || seen.has(el)) continue
+      seen.add(el)
+      const rects: DOMRect[] = []
+      if (el instanceof SVGElement) rects.push((el.ownerSVGElement ?? el).getBoundingClientRect())
+      else if (/^(IMG|VIDEO|CANVAS|HR)$/.test(el.tagName)) rects.push(el.getBoundingClientRect())
+      else
+        for (const n of el.childNodes) {
+          if (n.nodeType !== Node.TEXT_NODE || !n.textContent?.trim()) continue
+          rg.selectNodeContents(n)
+          rects.push(...rg.getClientRects())
+        }
+      for (const rc of rects) {
+        if (rc.height && rc.height <= half && rc.top < y - 1 && rc.bottom > y + 1 && (!best || rc.top < best.top)) best = rc
+      }
+    }
+    return best
+  }
+  // 單欄翻頁：遮罩之後真正看得到的上下界（跟讀用它判斷那句看不看得到）
+  private visTop = 0
+  private visBottom = 0
+  private alignPage() {
+    this.host.style.clipPath = ''
+    const e = this.pageEdges()
+    const cut = this.lineAtY(e.top)
+    if (cut) this.host.scrollTop += cut.top - e.top
+  }
+  clip() {
+    if (this.flow === 'page') {
+      this.host.style.clipPath = ''
+      // Do not cut moving text; the animation completion hook re-clips it.
+      if (this.animFrame !== null) return
+      // 卡片上下留白也會露出內容：頂端遮到被切那行的底，底部遮到被切那行的頂
+      const e = this.pageEdges()
+      const top = this.lineAtY(e.top)
+      const bottom = this.lineAtY(e.bottom)
+      this.visTop = top ? top.bottom : e.top
+      this.visBottom = bottom ? bottom.top : e.bottom
+      this.host.style.clipPath = `inset(${Math.max(0, this.visTop - e.top0)}px 0 ${Math.max(0, e.bottom0 - this.visBottom)}px 0)`
+      return
+    }
     if (this.flow !== 'vrl') {
       this.host.style.clipPath = ''
       return
@@ -375,7 +499,7 @@ export class Book {
     this.host.style.clipPath = `inset(0 ${Math.max(0, e.right0 - e.r)}px 0 ${Math.max(0, left)}px)`
   }
   private vrlPage(d: number) {
-    this.vrlClip() // 翻頁前先量一次：字型晚到、版面變過，舊的量測就不準
+    this.clip() // 翻頁前先量一次：字型晚到、版面變過，舊的量測就不準
     const e = this.edges()
     if (d > 0) {
       // 下一頁的右緣＝這一頁被切掉那行的右邊（沒有被切的行就是左緣）
@@ -387,7 +511,7 @@ export class Book {
       const cut = this.lineAcross(e.r)
       if (cut) this.host.scrollBy({ left: -Math.round(e.r - cut.left), behavior: 'auto' })
     }
-    this.vrlClip()
+    this.clip()
   }
   pageStep() {
     const h = this.host
@@ -407,12 +531,19 @@ export class Book {
   }
 
   scrollToRange(r: Range, where: 'top' | 'center', smooth: boolean) {
+    if (this.flow === 'page') this.stopAnim()
     const rr = r.getBoundingClientRect()
     const hr = this.host.getBoundingClientRect()
     const behavior = smooth ? 'smooth' : 'auto'
     if (this.flow === 'y') {
       const y = where === 'top' ? rr.top - hr.top - 20 : rr.top - hr.top - (hr.height - Math.min(rr.height, hr.height * 0.6)) * 0.38
       this.host.scrollBy({ top: y, behavior })
+    } else if (this.flow === 'page') {
+      const e = this.pageEdges()
+      const h = this.host
+      h.scrollTop += rr.top - e.top - (where === 'center' ? (e.bottom - e.top) * 0.38 : 0)
+      if (h.scrollTop < h.scrollHeight - h.clientHeight - 2) this.alignPage()
+      this.clip()
     } else if (this.flow === 'cols') {
       // 對齊到整頁，不要停在兩欄中間
       const step = this.pageStep()
@@ -426,13 +557,14 @@ export class Book {
       const e = this.edges()
       const cut = this.lineAcross(e.r)
       if (cut) this.host.scrollBy({ left: -Math.round(e.r - cut.left), behavior: 'auto' })
-      this.vrlClip()
+      this.clip()
     }
   }
 
   inView(r: Range) {
     const rr = r.getBoundingClientRect()
     const hr = this.host.getBoundingClientRect()
+    if (this.flow === 'page') return rr.bottom > this.visTop + 8 && rr.top < this.visBottom - 8
     if (this.flow === 'y') return rr.bottom > hr.top + 8 && rr.top < hr.bottom - 8
     return rr.right > hr.left + 8 && rr.left < hr.right - 8
   }

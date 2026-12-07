@@ -116,7 +116,7 @@
   let offline = $state(false)
   let simplified = $state(false)
   let online = $state(navigator.onLine)
-  let flow = $state<'y' | 'cols' | 'vrl'>('y')
+  let flow = $state<'y' | 'cols' | 'vrl' | 'page'>('y')
   let bookVertical = $state(false)
   let canColumns = $state(false)
   let oneCol = $state(false)
@@ -308,6 +308,7 @@
   // 決定這一章用哪種方向：直排（照書本或手動）＞雙欄（螢幕夠寬）＞上下捲
   async function applyFlow() {
     if (!book || !item) return
+    book.stopAnim() // 換版面前停下翻頁動畫，不然它會把舊位置寫回新版面
     flow = book.flow = 'y'
     await tick()
     if (!root?.isConnected || !host) return // 已經離開這本書
@@ -316,12 +317,12 @@
     const v = prefs.vertical === 'on' || (prefs.vertical === 'book' && bookVertical)
     const canPage = !v && !item.imageBook && item.kind !== 'audio'
     canColumns = canPage && host.clientWidth >= 820
-    // 單欄翻頁沿用雙欄的分頁方式（只是一頁一欄），所以斷頁一定落在兩行之間，不會切半行
+    // 單欄保持上下文流，翻頁時對齊完整文字行，避免 iOS 多欄選取問題
     const two = canColumns && prefs.layout === 'columns'
     oneCol = canPage && !two && prefs.layout === 'pages'
-    flow = book.flow = v ? 'vrl' : two || oneCol ? 'cols' : 'y'
+    flow = book.flow = v ? 'vrl' : two ? 'cols' : oneCol ? 'page' : 'y'
     await tick()
-    book.vrlClip()
+    book.clip()
   }
 
   // 改了字級、版面等設定：記住讀到哪，重排後回到同一處
@@ -346,10 +347,10 @@
   }
   async function relayout() {
     if (!book) return
-    const tp = flow === 'cols' && anchor >= 0 ? { off: anchor } : book.topPos()
+    const tp = (flow === 'cols' || flow === 'page') && anchor >= 0 ? { off: anchor } : book.topPos()
     await applyFlow()
     book.scrollToOff(tp.off)
-    anchor = flow === 'cols' ? tp.off : -1
+    anchor = flow === 'cols' || flow === 'page' ? tp.off : -1
     pins = book.paintMarks()
     placeTab(cue >= 0 ? book.cueRange(cue) : null)
     updateFrac()
@@ -442,15 +443,15 @@
     subTimer = window.setTimeout(updateCurSub, 120)
     clearTimeout(goodTimer)
     goodTimer = window.setTimeout(rememberPos, 150)
-    if (flow === 'cols') {
+    if (flow === 'cols' || flow === 'page') {
       // 記住這頁開頭是第幾個字：版面寬度一變，要在畫面更新前跳回同一頁
       clearTimeout(anchorTimer)
       anchorTimer = window.setTimeout(() => book && (anchor = book.topPos().off), 120)
     }
-    if (flow === 'vrl') {
+    if (flow === 'vrl' || flow === 'page') {
       // 手指滑動停下來後，重新遮掉左緣被切到的那一行
       clearTimeout(clipTimer)
-      clipTimer = window.setTimeout(() => book?.vrlClip(), 140)
+      clipTimer = window.setTimeout(() => book?.clip(), 140)
     }
     if (book && cue >= 0) {
       const r = book.cueRange(cue)
@@ -736,6 +737,8 @@
   async function page(d: number) {
     if (!book) return
     markUser()
+    // 單欄翻頁：動畫還在跑時先跳到終點，下面判斷章首章尾才不會讀到半路的位置
+    if (flow === 'page') book.stopAnim()
     // 翻到章尾再往後＝下一章；章首再往前＝上一章的最後一頁
     if (d > 0 && book.atEnd() && ch < chCount - 1) return gotoCh(ch + 1)
     if (d < 0 && book.atStart() && ch > 0) {
@@ -817,7 +820,7 @@
     markUser()
     if (flow === 'y' || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
     e.preventDefault()
-    if (flow === 'cols') {
+    if (flow === 'cols' || flow === 'page') {
       // 單欄、雙欄：滾一下翻一頁，不要停在兩頁中間
       // 觸控板一撥會連送很多下（含慣性），停頓過才算新的一下
       const now = Date.now()
@@ -839,7 +842,7 @@
   let touch0: { x: number; y: number; t: number } | null = null
   function onTouchStart(e: TouchEvent) {
     book?.stopAnim()
-    touch0 = flow === 'cols' && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null
+    touch0 = (flow === 'cols' || flow === 'page') && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null
   }
   function onTouchEnd(e: TouchEvent) {
     if (!touch0) return
@@ -848,10 +851,16 @@
     const dy = t.clientY - touch0.y
     const quick = Date.now() - touch0.t < 800
     touch0 = null
-    if (!quick || Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+    const horizontal = Math.abs(dx) >= 45 && Math.abs(dx) >= Math.abs(dy) * 1.5
+    const vertical = flow === 'page' && Math.abs(dy) >= 45 && Math.abs(dy) > Math.abs(dx) * 1.5
+    if (!quick || (!horizontal && !vertical)) return
     if (getSelection()?.isCollapsed === false || hadSel) return
-    page(dx < 0 ? 1 : -1)
+    page((vertical ? dy : dx) < 0 ? 1 : -1)
     markUser()
+  }
+  // 單欄翻頁：圖片晚到會讓整篇上下移，這頁就切到半行；回到這頁開頭那個字重新對齊
+  function onImgLoad() {
+    if (flow === 'page' && book && anchor >= 0) book.scrollToOff(anchor)
   }
   let resizeTimer = 0
   let lastSize = ''
@@ -862,7 +871,7 @@
     lastSize = size
     if (first) return
     // 這裡在畫面更新之前執行：雙欄先立刻對回同一頁，才不會閃一下三欄；完整重排等停下來再做
-    if (flow === 'cols' && book && anchor >= 0) book.scrollToOff(anchor)
+    if ((flow === 'cols' || flow === 'page') && book && anchor >= 0) book.scrollToOff(anchor)
     clearTimeout(resizeTimer)
     resizeTimer = window.setTimeout(relayout, 250)
   })
@@ -912,8 +921,8 @@
     else if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) toggleFull()
     else if (e.key === 'Escape' && fake) fake = false
     // 左右鍵在每種版面都能翻頁；直排是由右往左翻，所以左鍵是下一頁
-    else if (e.key === 'PageDown' || e.key === (flow === 'vrl' ? 'ArrowLeft' : 'ArrowRight')) page(1)
-    else if (e.key === 'PageUp' || e.key === (flow === 'vrl' ? 'ArrowRight' : 'ArrowLeft')) page(-1)
+    else if (e.key === 'PageDown' || e.key === (flow === 'vrl' ? 'ArrowLeft' : 'ArrowRight') || (flow === 'page' && (e.key === 'ArrowDown' || e.key === ' '))) page(1)
+    else if (e.key === 'PageUp' || e.key === (flow === 'vrl' ? 'ArrowRight' : 'ArrowLeft') || (flow === 'page' && e.key === 'ArrowUp')) page(-1)
     else return
     e.preventDefault() // 不然瀏覽器自己也會捲一次
     markUser()
@@ -984,7 +993,7 @@
     {/if}
     <div class="bkwrap" style:position="relative">
       <div bind:this={styleHost} hidden></div>
-      <div class="bk" bind:this={root}></div>
+      <div class="bk" bind:this={root} onloadcapture={onImgLoad}></div>
       {#if tabY >= 0}
         <span class="nowtab" style:transform={`translateY(${tabY}px)`} style:height={`${Math.max(tabH, 20)}px`} aria-hidden="true"></span>
       {/if}
@@ -1006,7 +1015,7 @@
       {#if flow === 'vrl'}
         <button onclick={() => page(1)}><Icon name="left" size={18} /> 下一頁</button>
         <button onclick={() => page(-1)}>上一頁 <Icon name="right" size={18} /></button>
-      {:else if flow === 'cols'}
+      {:else if flow === 'cols' || flow === 'page'}
         <button onclick={() => page(-1)}><Icon name="left" size={18} /> 上一頁</button>
         <button onclick={() => page(1)}>下一頁 <Icon name="right" size={18} /></button>
       {:else}
@@ -2143,19 +2152,12 @@
     justify-self: center;
     width: min(calc(100% - 16px), calc(2 * var(--measure-fs) + 56px + 2 * var(--pad)));
   }
-  .deckapp[data-ncol='1'] .bk {
-    /* column-count: 1 會被瀏覽器當成「不分欄」，內容就不會往旁邊排成一頁一頁；
-       改給一個比畫面寬的欄寬，排得下的只有一欄，欄寬會自動撐滿 */
-    column-count: auto;
-    column-width: 200vw;
-    column-rule: none;
-    /* 寬螢幕照「一行最長」置中；欄距要大到旁邊兩頁都藏在畫面外：欄距＝卡片寬－欄寬 */
-    width: min(var(--measure), 100%);
-    margin-left: auto !important;
-    margin-right: auto !important;
-    column-gap: calc(100cqw + 2 * var(--pad) - min(var(--measure), 100cqw));
+  .deckapp[data-flow='page'] .card {
+    overflow: hidden;
+    touch-action: pan-x pan-y;
   }
-  .deckapp[data-flow='cols'] .bk :global(img) {
+  .deckapp[data-flow='cols'] .bk :global(img),
+  .deckapp[data-flow='page'] .bk :global(img) {
     max-height: 70vh;
   }
   /* ---------- 直排：整張卡改成由右往左 ---------- */
@@ -2205,7 +2207,7 @@
   }
   /* 窄欄（手機）兩端對齊會把中文字距拉開：照書本時改靠左；雙欄與電子紙不受影響 */
   .deckapp[data-flow='y'] .card,
-  .deckapp[data-ncol='1'][data-flow='cols'] .card {
+  .deckapp[data-flow='page'] .card {
     container-type: inline-size;
   }
   @container (max-width: 34em) {
