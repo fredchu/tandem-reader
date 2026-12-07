@@ -1,5 +1,29 @@
 # Changelog ／ 更新紀錄
 
+## 0.5.0 - 2026-12-07
+
+### Features ／ 功能
+- The table of contents lists sub-sections (from the book's own navigation) and marks the one you are reading. Older books are re-read once to pick them up.
+  目錄列出小節（取自書本自己的導覽），並標出正在讀的那一節。舊書會自動重讀一次補上小節。
+- Markdown articles get sub-sections in the table of contents too, taken from their headings.
+  Markdown 文章的目錄也有小節，取自文章裡的標題。
+- Tap any image in a book or article to view it enlarged; tap again or press Esc to close.
+  電子書或文章裡的圖片，點一下就能放大看；再點一下或按 Esc 關閉。
+- Page turns animate in a fixed 200 ms instead of the browser's own smooth scroll, which was slow in two-column view.
+  翻頁動畫固定 0.2 秒，不再用瀏覽器自己的平滑捲動（雙欄時很慢）。
+
+### Fixes ／ 修正
+- On iPhone, text selection now shows its range and handles in a paragraph that started on an earlier page. Single-column paging on phones no longer uses CSS columns: it turns by whole lines, never cuts a line in half, keeps the card's margins, and slides the new page in from the side. Two-column paging is unchanged.
+  iPhone 上，從上一頁延續過來的段落，現在長按會正常畫出選取範圍和把手。手機的單欄翻頁不再切成一欄一欄：一次翻整行、不切半行、卡片上下留白不變，新頁從旁邊滑進來。電腦的雙欄翻頁不變。
+- Jumping to a sub-section or an in-book link lands on a whole page in two-column view.
+  雙欄時跳到小節或書內連結，會停在完整的一頁上。
+- The previous-chapter key works on chapters that fit on one screen.
+  一頁就放得下的章節，按「上一章」的鍵現在有反應。
+- Heading anchors keep Chinese characters, so headings of the same length no longer collide.
+  標題錨點保留中文字，長度一樣的中文標題不會再撞名。
+- Markdown HTML is sanitized as the very last step, so markup inside attribute values can no longer slip through.
+  Markdown 轉出的網頁內容改成最後一步才清理，屬性值裡夾帶的標籤不會再漏過。
+
 ## 0.4.0 - 2026-12-06
 
 ### Features ／ 功能
