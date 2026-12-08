@@ -4,6 +4,7 @@
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { savedList, removeItem, storageInfo, type Saved } from '../lib/offline'
   import { go, toast } from '../lib/session.svelte'
+  import { checkUpdate, applyUpdate } from '../lib/update'
   import Icon from '../ui/Icon.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
 
@@ -11,6 +12,29 @@
   let info = $state({ usage: 0, quota: 0, persisted: false })
   type Status = { scan: { running: boolean; lastFinished: number; error: string | null; step: string; done: number; total: number }; count: number }
   let status = $state<Status | null>(null)
+
+  const version = __APP_VERSION__
+  const script = document.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute('src')
+  const fingerprint = script?.match(/\/assets\/index-([^/]+)\.js$/)?.[1] ?? '開發版'
+  let checking = $state(false)
+
+  async function checkVersion() {
+    if (checking) return
+    checking = true
+    try {
+      const result = await checkUpdate()
+      if (result === 'new') {
+        toast('找到新版，更新中…')
+        if (!(await applyUpdate())) toast('連不上伺服器，稍後再試')
+      } else if (result === 'same') {
+        toast('已經是最新版')
+      } else {
+        toast('連不上伺服器，稍後再試')
+      }
+    } finally {
+      checking = false
+    }
+  }
 
   const mb = (b: number) => (b / 1048576).toFixed(b > 1e9 ? 0 : 1) + ' MB'
   onMount(async () => {
@@ -84,6 +108,18 @@
     <div class="opt">
       <span>配對有聲書<small>有聲書對不到原文、或對錯了</small></span>
       <button class="btn" onclick={() => go('/pairs')}><Icon name="pair" size={16} /> 打開</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>版本</h2>
+    <div class="opt">
+      <span>並讀 {version}<small>{fingerprint}</small></span>
+      <button class="btn" onclick={checkVersion} disabled={checking}>檢查更新</button>
+    </div>
+    <div class="opt">
+      <span class="hint">檢查未能換版時</span>
+      <button class="btn" onclick={async () => { if (!(await applyUpdate())) toast('連不上伺服器，稍後再試') }}>強制重新載入</button>
     </div>
   </section>
 </div>

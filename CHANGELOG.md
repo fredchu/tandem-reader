@@ -1,5 +1,13 @@
 # Changelog ／ 更新紀錄
 
+## 0.8.2 - 2026-12-08
+
+### Features ／ 功能
+- Settings has a new 版本 ("Version") section showing the app version and build code, a 檢查更新 ("Check for updates") button and a 強制重新載入 ("Force reload") button. Updating clears only the cached app shell and reloads; saved books, audio, reading positions and settings are kept. If the server cannot be reached, nothing is cleared, so the app still opens offline.
+  設定頁新增「版本」一段：顯示版本號與打包代號，並有「檢查更新」和「強制重新載入」兩顆按鈕。更新只清掉手機裡存的網站外殼再重新載入，存到手機的書、音檔、閱讀進度和設定都保留；連不上伺服器時什麼都不清，離線照樣打得開。
+- When the app comes back to the foreground it checks for a new build (at most every 10 minutes) and shows 有新版，按這裡更新 ("New version, tap to update") at the top. This matters most for the iPhone home-screen app, which often resumes without reloading and so kept showing the old version.
+  回到前景時會檢查有沒有新版（最多每 10 分鐘一次），有就在上方顯示「有新版，按這裡更新」。這主要是給 iPhone 主畫面 app：它切回來常常只是恢復、不會重新載入，所以會一直停在舊版。
+
 ## 0.8.1 - 2026-12-08
 
 ### Fixes ／ 修正

@@ -124,6 +124,7 @@ self.addEventListener('fetch', (e) => {
   if (/^\/api\/(item|marks|library)/.test(p)) return e.respondWith(networkFirst(req, BOOKS))
   if (p.startsWith('/api/')) return
   if (p.startsWith('/assets/')) return e.respondWith(assets(req))
+  if (url.searchParams.has('fresh')) return
   // 其餘都是網站外殼（單頁 app：任何路徑都回 index.html）
   if (req.mode === 'navigate') return e.respondWith(staleWhileRevalidate(new Request('/index.html'), SHELL))
   e.respondWith(staleWhileRevalidate(req, SHELL))
