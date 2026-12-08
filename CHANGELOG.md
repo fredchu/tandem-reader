@@ -1,5 +1,11 @@
 # Changelog ／ 更新紀錄
 
+## 0.8.4 - 2026-12-08
+
+### Features ／ 功能
+- New optional `pairEditors` list in `tandem.yaml`: only the listed users can change audio–text pairings; everyone else sees the 配對 ("pairing") page without the edit buttons, and the server refuses their changes. Without the setting everyone can still change pairings.
+  `tandem.yaml` 新增選用的 `pairEditors`：只有名單上的使用者能改有聲書與原文的配對；其他人打開「配對」頁看不到修改按鈕，伺服器也會擋下修改。沒設的話照舊每個人都能改。
+
 ## 0.8.3 - 2026-12-08
 
 ### Fixes ／ 修正

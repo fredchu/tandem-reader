@@ -83,9 +83,9 @@ Without Tailscale or Access, set `TANDEM_PASSWORD` (environment) or `password:` 
 
 沒有 Tailscale 也沒有 Access 時，設 `TANDEM_PASSWORD`（環境變數）或 `tandem.yaml` 的 `password:`。瀏覽器會出現登入頁；登入憑證用 `data/session.key` 裡的隨機鑰匙簽名（刪掉這個檔再重開，所有裝置都會登出）。一分鐘內錯 10 次，這一分鐘就不收登入。要從家外面連就一定要放在 https 後面，不然密碼是明文傳送。
 
-Who may sign in, and whose data is whose, is the `users` map in `tandem.yaml` (login → user id). Anyone not listed is refused. Each user has their own progress, highlights and settings; books and pairings are shared.
+Who may sign in, and whose data is whose, is the `users` map in `tandem.yaml` (login → user id). Anyone not listed is refused. Each user has their own progress, highlights and settings; books and pairings are shared. To let only some users change pairings, list their user ids in `pairEditors`; everyone else can view pairings but not change them.
 
-誰能登入、資料算誰的，看 `tandem.yaml` 的 `users` 對照表（登入名 → 使用者代號），不在名單上的一律擋下。每個人的進度、畫線、設定分開，書和配對共用。
+誰能登入、資料算誰的，看 `tandem.yaml` 的 `users` 對照表（登入名 → 使用者代號），不在名單上的一律擋下。每個人的進度、畫線、設定分開，書和配對共用。只想讓某些人改配對，就把他們的使用者代號列在 `pairEditors`，其他人只能看、不能改。
 
 ### Covers ／ 封面
 

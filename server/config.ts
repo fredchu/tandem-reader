@@ -15,6 +15,7 @@ export type Config = {
   accessTeam: string | null
   accessAud: string | null
   users: Record<string, string> | null
+  pairEditors: string[] | null
   defaultUser: string
   sources: Source[]
   images: string | null
@@ -25,6 +26,11 @@ export type Config = {
 }
 
 // 預設零設定：只要有 TANDEM_LIBRARY（放 EPUB 的資料夾）就能用
+// 配對全家共用：設了 pairEditors 就只有名單上的人能改，其他人只能看
+export function canEditPairs(cfg: Pick<Config, 'pairEditors'>, user: string) {
+  return !cfg.pairEditors || cfg.pairEditors.includes(user)
+}
+
 export function loadConfig(): Config {
   const dataDir = process.env.TANDEM_DATA ?? './data'
   mkdirSync(dataDir, { recursive: true })
@@ -44,6 +50,8 @@ export function loadConfig(): Config {
     accessAud: process.env.TANDEM_ACCESS_AUD ?? y.accessAud ?? null,
     // 帳號對照：Tailscale 登入名或 Access 信箱 → 使用者代號；沒設＝所有人都是 defaultUser
     users: y.users ?? null,
+    // 誰能改配對（使用者代號）；沒設＝每個人都能改
+    pairEditors: Array.isArray(y.pairEditors) ? y.pairEditors.map(String) : null,
     defaultUser: y.defaultUser ?? 'me',
     sources,
     images: y.images ?? null,

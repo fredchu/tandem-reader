@@ -6,7 +6,7 @@ import { createReadStream, statSync, readFileSync, existsSync, mkdirSync, readdi
 import { Readable } from 'node:stream'
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { extname, join, resolve, posix } from 'node:path'
-import { loadConfig } from './config.ts'
+import { loadConfig, canEditPairs } from './config.ts'
 import { openDbs } from './db.ts'
 import { runScan, scanState, finalPairs, ensureCueMap } from './scan.ts'
 import { updateRatings } from './ratings.ts'
@@ -482,13 +482,16 @@ app.get('/api/pairs', (c) => {
   })
   return c.json(out)
 })
+app.get('/api/me', (c) => c.json({ user: c.get('user'), canEditPairs: canEditPairs(cfg, c.get('user')) }))
 app.post('/api/pairs', async (c) => {
+  if (!canEditPairs(cfg, c.get('user'))) return c.json({ error: 'forbidden', hint: '配對只有 pairEditors 名單上的人能改' }, 403)
   const { audio, text } = await c.req.json()
   db.user.prepare('insert or replace into pairs (audio, text) values (?, ?)').run(audio, text ?? null)
   if (text) await ensureCueMap(db, audio, text)
   return c.json({ ok: true })
 })
 app.delete('/api/pairs/:audio', (c) => {
+  if (!canEditPairs(cfg, c.get('user'))) return c.json({ error: 'forbidden', hint: '配對只有 pairEditors 名單上的人能改' }, 403)
   db.user.prepare('delete from pairs where audio = ?').run(c.req.param('audio'))
   return c.json({ ok: true })
 })

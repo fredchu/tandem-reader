@@ -14,6 +14,9 @@ users:
   you@example.com: me
   # family@example.com: family
 
+# 選用：誰能改配對（使用者代號）。配對全家共用，沒設＝每個人都能改；設了以後其他人只能看
+# pairEditors: [me]
+
 # 選用：md 文章的遠端圖片改讀本機副本。資料夾裡放圖片和 map.json（{"原網址": "檔名"}）
 # images: /books/clippings-images
 

@@ -31,8 +31,10 @@
     none: '沒找到原文',
   }
 
+  let canEdit = $state(true)
   async function load() {
     rows = await getJson<Row[]>('/api/pairs')
+    canEdit = (await getJson<{ canEditPairs: boolean }>('/api/me').catch(() => null))?.canEditPairs ?? true
   }
   onMount(load)
 
@@ -81,6 +83,7 @@
     <h1>配對</h1>
   </header>
   <p class="lead">每個有聲書要對到一本原文，聽的時候才能在原排版上跟著畫底色。自動配不到或配錯的，在這裡指定。</p>
+  {#if !canEdit}<p class="lead">配對大家共用，只有管理的人能改；你可以看，但不能改。</p>{/if}
   <nav class="seg">
     <button class:on={filter === 'book'} onclick={() => (filter = 'book')}>有聲書</button>
     <button class:on={filter === 'todo'} onclick={() => (filter = 'todo')}>要處理的</button>
@@ -105,8 +108,10 @@
           <span>{HOW[r.how] ?? r.how}</span>
           {#if r.rate != null}<span class="cond rate" class:low={r.rate < 0.5}>對上 {Math.round(r.rate * 100)}%</span>{/if}
           <span class="sp"></span>
-          {#if r.how === 'manual' || r.how === 'unpaired'}<button onclick={() => reset(r.audio.id)}>改回自動</button>{/if}
-          <button onclick={() => startPick(r)}>{r.text ? '換一本' : '指定原文'}</button>
+          {#if canEdit}
+            {#if r.how === 'manual' || r.how === 'unpaired'}<button onclick={() => reset(r.audio.id)}>改回自動</button>{/if}
+            <button onclick={() => startPick(r)}>{r.text ? '換一本' : '指定原文'}</button>
+          {/if}
         </div>
         {#if picking === r.audio.id}
           <div class="pick">
