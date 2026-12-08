@@ -1,5 +1,11 @@
 # Changelog ／ 更新紀錄
 
+## 0.8.3 - 2026-12-08
+
+### Fixes ／ 修正
+- Articles with audio now honour the 單欄 ("single column") layout: the text turns page by page instead of scrolling, and while the audio plays the page turns to the sentence being read. Before, audio articles always scrolled even with 單欄 selected. Two columns stay for books without audio.
+  有聲文章也照「單欄」排列一頁一頁翻，不會再上下捲；播放時會翻到正在唸的那一句。以前有聲文章選了單欄還是上下捲。雙欄仍只給沒有聲音的書。
+
 ## 0.8.2 - 2026-12-08
 
 ### Features ／ 功能

@@ -330,8 +330,9 @@
     const probe = root.querySelector('p') ?? root
     bookVertical = /vertical/.test(getComputedStyle(root).writingMode) || /vertical/.test(getComputedStyle(probe).writingMode)
     const v = prefs.vertical === 'on' || (prefs.vertical === 'book' && bookVertical)
-    const canPage = !v && !item.imageBook && item.kind !== 'audio'
-    canColumns = canPage && host.clientWidth >= 820
+    // 有聲文章也能單欄翻頁（跟讀時整頁翻過去）；雙欄仍只給沒有聲音的書
+    const canPage = !v && !item.imageBook
+    canColumns = canPage && item.kind !== 'audio' && host.clientWidth >= 820
     // 單欄保持上下文流，翻頁時對齊完整文字行，避免 iOS 多欄選取問題
     const two = canColumns && prefs.layout === 'columns'
     oneCol = canPage && !two && prefs.layout === 'pages'
