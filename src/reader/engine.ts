@@ -541,6 +541,37 @@ export class Book {
     }
     this.clip()
   }
+  // 雙欄：欄數是單數時，在章尾補一欄空白，讓最後一頁也是完整兩欄。
+  // 不補的話 Chromium 最後一頁只捲得到差半頁的地方，整頁偏右、露出欄線（12-07 實測偏 22 點）
+  padCols() {
+    this.root.querySelectorAll(':scope > .tandem-colpad, :scope > .tandem-colend').forEach((el) => el.remove())
+    this.root.style.position = ''
+    if (this.flow !== 'cols') return
+    const cs = getComputedStyle(this.root)
+    const gap = parseFloat(cs.columnGap) || 0
+    const inner = this.root.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+    const colW = (inner - gap) / 2
+    if (colW <= 0) return
+    const n = Math.round((this.root.scrollWidth + gap) / (colW + gap))
+    if (n % 2) {
+      const pad = document.createElement('div')
+      pad.className = 'tandem-colpad'
+      pad.setAttribute('aria-hidden', 'true')
+      pad.style.cssText = 'break-before:column;height:1px;margin:0;padding:0'
+      this.root.append(pad)
+    }
+    // Chromium 算捲動寬度時漏掉卡片右邊的留白，最後一頁會差這一截（Safari 有算，不用補）：
+    // 量實際能捲多遠，跟「最後一頁的起點」比，不夠才在最後一欄右邊放一個看不見的點撐開
+    const pages = Math.ceil(n / 2)
+    const short = Math.round((pages - 1) * this.pageStep()) - (this.host.scrollWidth - this.host.clientWidth)
+    if (short <= 0) return
+    this.root.style.position = 'relative'
+    const end = document.createElement('div')
+    end.className = 'tandem-colend'
+    end.setAttribute('aria-hidden', 'true')
+    end.style.cssText = `position:absolute;top:0;left:${this.root.scrollWidth + short - 1}px;width:1px;height:1px;pointer-events:none`
+    this.root.append(end)
+  }
   pageStep() {
     const h = this.host
     if (this.flow === 'cols') {

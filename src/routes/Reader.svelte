@@ -336,6 +336,7 @@
     oneCol = canPage && !two && prefs.layout === 'pages'
     flow = book.flow = v ? 'vrl' : two ? 'cols' : oneCol ? 'page' : 'y'
     await tick()
+    book.padCols()
     book.clip()
   }
 
@@ -1261,7 +1262,7 @@
     </div>
     <div class="image-tools" bind:this={imageZoom}>
       <button onclick={() => zoomImage(imageStep - 1)} disabled={imageStep <= ZOOM_MIN} aria-label="縮小"><Icon name="zoom-out" /></button>
-      <span aria-live="polite">{Math.round(ZOOM_STEP ** imageStep * 100)}%</span>
+      <span aria-live="polite">{imageStep === 0 ? '整張看' : imageStep > 0 ? '放大看' : '縮小看'}</span>
       <button onclick={() => zoomImage(imageStep + 1)} disabled={imageStep >= ZOOM_MAX} aria-label="放大"><Icon name="zoom-in" /></button>
       <button bind:this={imageClose} onclick={closeImage} aria-label="關閉"><Icon name="close" /></button>
     </div>
@@ -1335,12 +1336,10 @@
   .image-tools button:disabled { opacity: .3; }
   .image-tools button:last-child { border-left: 1.5px solid var(--tape-line); }
   .image-tools span {
-    min-width: 3.5em;
-    font-family: var(--cond);
-    font-size: 17px;
+    min-width: 4.5em;
+    font-size: 15px;
     font-weight: 700;
     letter-spacing: .06em;
-    font-variant-numeric: tabular-nums;
     text-align: center;
   }
   :global(:root[data-eink='true']) .image-view { background: #fff; }
