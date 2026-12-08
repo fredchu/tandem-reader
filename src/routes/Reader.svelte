@@ -5,7 +5,7 @@
   import { player, now, toast, go } from '../lib/session.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { catNo, stripes, fmtTime } from '../lib/catno'
-  import { isSaved, saveItem, isSaving, removeItem, keepRecent, cacheMarks } from '../lib/offline'
+  import { isSaved, saveItem, isSaving, removeItem, keepRecent, cacheMarks, marksUrl } from '../lib/offline'
   import Icon from '../ui/Icon.svelte'
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
@@ -204,19 +204,20 @@
     try {
       // 離線優先：手機裡有這本的書目就先用它開書，不等網路；網路的那份回來再更新
       const fresh = getJson<Item & { redirect?: string }>(`/api/item/${id}`)
-      const freshMarks = getJson<Mark[]>(`/api/marks/${id}`)
       fresh.catch(() => {})
-      freshMarks.catch(() => {})
       const cached = await cachedJson<Item & { redirect?: string }>(`/api/item/${id}`)
       const it = cached ?? (await fresh)
       if (it.redirect) return go(`/r/${it.redirect}`)
       item = it
+      const markUrl = marksUrl(id, it.settings.s2t ?? (prefs.s2t && it.simplified))
+      const freshMarks = getJson<Mark[]>(markUrl)
+      freshMarks.catch(() => {})
       offline = isSaved(id)
       if (!cached && conn.cached) online = false // 書目是從手機快取拿的＝現在連不到伺服器
       await tick()
       book = new Book(it, host, root, styleHost)
       await book.loadCues()
-      marks = book.marks = (cached ? await cachedJson<Mark[]>(`/api/marks/${id}`) : null) ?? (await freshMarks.catch(() => []))
+      marks = book.marks = (cached ? await cachedJson<Mark[]>(markUrl) : null) ?? (await freshMarks.catch(() => []))
       const pos = pickPos(it)
       seenAt = pos?.at ?? 0
       if (mine && player.time) {
@@ -675,7 +676,7 @@
     if (!r?.ok) return toast('畫線沒存到，檢查網路後再試一次')
     const { id: mid } = await r.json()
     marks = book!.marks = [...marks, { ...body, id: mid, updated: Date.now() } as Mark]
-    void cacheMarks(id, marks)
+    void cacheMarks(id, marks, item?.settings.s2t ?? (prefs.s2t && simplified))
     pins = book!.paintMarks()
     // 下一個畫面再畫一次：iPhone 有時不會因為標記改變而重畫
     requestAnimationFrame(() => book && (pins = book.paintMarks()))
@@ -693,7 +694,7 @@
       sel = null
       await createMark(editing.draft, text || null)
     }
-    void cacheMarks(id, marks)
+    void cacheMarks(id, marks, item?.settings.s2t ?? (prefs.s2t && simplified))
     pins = book.paintMarks()
     editing = null
     picked = null
@@ -703,7 +704,7 @@
     const r = await send('DELETE', `/api/marks/${m.id}`).catch(() => null)
     if (!r?.ok) return toast('沒擦掉，檢查網路後再試一次')
     marks = book!.marks = marks.filter((x) => x.id !== m.id)
-    void cacheMarks(id, marks)
+    void cacheMarks(id, marks, item?.settings.s2t ?? (prefs.s2t && simplified))
     pins = book!.paintMarks()
     picked = null
     editing = null
@@ -792,6 +793,8 @@
     await send('PUT', `/api/settings/${id}`, item.settings).catch(() => null)
     const tp = book.topPos()
     book.s2t = v ? await getS2T() : null
+    const updated = await getJson<Mark[]>(marksUrl(id, v)).catch(() => cachedJson<Mark[]>(marksUrl(id, v)))
+    if (updated) marks = book.marks = updated
     await openAt(ch, { ch, off: tp.off, at: 0 })
   }
   function setBi(m: 'both' | 'zh' | 'en') {

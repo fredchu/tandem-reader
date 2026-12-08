@@ -418,9 +418,12 @@ app.get('/api/progress/:id/history', (c) => {
 })
 
 // ---------- 畫線與備註 ----------
-app.get('/api/marks/:id', async (c) =>
-  c.json(await projectedMarks(db, c.get('user'), { item: c.req.param('id'), images: cfg.images })),
-)
+app.get('/api/marks/:id', async (c) => {
+  const item = c.req.param('id')
+  if (!db.catalog.prepare('select id from versions where id = ?').get(item)) return c.json({ error: 'not found' }, 404)
+  const s2t = c.req.query('s2t')
+  return c.json(await projectedMarks(db, c.get('user'), { item, images: cfg.images, s2t: s2t === undefined ? undefined : s2t === '1' }))
+})
 app.post('/api/marks', async (c) => {
   const b = await c.req.json().catch(() => null)
   if (!b || typeof b !== 'object') return c.json({ error: 'bad json' }, 400)
@@ -429,8 +432,8 @@ app.post('/api/marks', async (c) => {
   const user = c.get('user')
   const own = db.user.prepare('select user from marks where id = ?').get(id) as { user: string } | undefined
   if (own && own.user !== user) return c.json({ error: 'forbidden' }, 403)
-  db.user.prepare(`insert into marks (id, user, item, ch, start, end, quote, note, color, created, updated) values (@id, @user, @item, @ch, @start, @end, @quote, @note, @color, @now, @now)
-    on conflict(id) do update set note = excluded.note, color = excluded.color, updated = excluded.updated, deleted = 0`)
+  if (own) db.user.prepare('update marks set note = ?, color = ?, updated = ?, deleted = 0 where id = ? and user = ?').run(b.note ?? null, b.color ?? 'line', now, id, user)
+  else db.user.prepare(`insert into marks (id, user, item, ch, start, end, quote, note, color, created, updated) values (@id, @user, @item, @ch, @start, @end, @quote, @note, @color, @now, @now)`)
     .run({ id, user, item: b.item, ch: b.ch, start: b.start, end: b.end, quote: b.quote ?? '', note: b.note ?? null, color: b.color ?? 'line', now })
   return c.json({ id })
 })

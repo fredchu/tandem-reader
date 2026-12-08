@@ -640,7 +640,9 @@ export class Book {
     const start = offsetAt(this.ix, r.startContainer, r.startOffset)
     const end = offsetAt(this.ix, r.endContainer, r.endOffset)
     if (end <= start) return null
-    return { start, end, quote: r.toString().trim().slice(0, 2000) }
+    const fragment = r.cloneContents()
+    for (const el of fragment.querySelectorAll('script, style, template, [data-ui], a[role="doc-noteref"], a[epub\\:type*="noteref"], sup:has(a)')) el.remove()
+    return { start, end, quote: (fragment.textContent ?? '').trim().slice(0, 2000) }
   }
 
   markAtPoint(x: number, y: number): Mark | null {

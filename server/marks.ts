@@ -1,95 +1,146 @@
-import { XMLParser } from 'fast-xml-parser'
+import { XMLParser, XMLValidator } from 'fast-xml-parser'
 import { Converter } from 'opencc-js'
+import { setImmediate } from 'node:timers/promises'
 import type { Dbs } from './db.ts'
 import { readEntry, sanitizeDoc } from './epub.ts'
 import { readMd, renderMd } from './md.ts'
+import { finalPairs } from './scan.ts'
 import { indexTree, indexWords } from '../shared/mark-index.ts'
 
-const parser = new XMLParser({ preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '', transformAttributeName: (name: string) => name.toLowerCase(), trimValues: false, parseTagValue: false, htmlEntities: true, allowBooleanAttributes: true, unpairedTags: ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'] })
+const voidTags = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']
+const parser = new XMLParser({ preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '', transformAttributeName: (name: string) => name.toLowerCase(), trimValues: false, parseTagValue: false, htmlEntities: true, allowBooleanAttributes: true, unpairedTags: voidTags })
 const s2t = Converter({ from: 'cn', to: 'twp' })
 const entitySupport = new Map<string, boolean>()
 type Node = { tag: string; attrs: Record<string, string>; children: Node[]; text: string }
 
 export function htmlMarkIndex(html: string, convert?: (s: string) => string) {
-  // XML 解析器不認得所有 HTML 具名實體；整章寧可列為找不到原位，也不能把實體名稱當字數畫錯位置。
-  for (const ref of new Set(html.match(/&[a-z][a-z0-9]*;?/gi) ?? [])) {
+  html = html.replace(/<!--[\s\S]*?-->/g, '').replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
+  // sanitizeDoc 保留 HTML 的歧義寫法；XML 與瀏覽器可能算出不同文字時不猜位置。
+  if (/<!\[CDATA\[/i.test(html) || /<\s*(?!area\b|base\b|br\b|col\b|embed\b|hr\b|img\b|input\b|link\b|meta\b|param\b|source\b|track\b|wbr\b)[a-z][^>]*\/\s*>/i.test(html)) throw new Error('ambiguous HTML')
+  const text = html.replace(/<[^>]*>/g, '')
+  for (const ref of new Set(text.match(/&[a-z][a-z0-9]*;/gi) ?? [])) {
     if (!entitySupport.has(ref)) entitySupport.set(ref, parser.parse(`<p>${ref}</p>`)[0]?.p?.[0]?.['#text'] !== ref)
     if (!entitySupport.get(ref)) throw new Error(`unsupported HTML entity: ${ref}`)
   }
+  const wrapped = `<tandem-root>${html}</tandem-root>`
+  if (XMLValidator.validate(wrapped.replace(/&/g, '&amp;'), { allowBooleanAttributes: true, unpairedTags: voidTags }) !== true) throw new Error('malformed HTML')
   const nodes = (parts: any[]): Node[] => parts.flatMap((p) => {
     const tag = Object.keys(p).find((k) => k !== ':@') ?? ''
     if (tag.startsWith('?') || tag.startsWith('!')) return []
     return [{ tag: tag.toLowerCase(), attrs: p[':@'] ?? {}, children: Array.isArray(p[tag]) ? nodes(p[tag]) : [], text: tag === '#text' ? String(p[tag]) : '' }]
   })
-  const root: Node = { tag: '', attrs: {}, children: nodes(parser.parse(`<tandem-root>${html}</tandem-root>`)), text: '' }
+  const root: Node = { tag: '', attrs: {}, children: nodes(parser.parse(wrapped)), text: '' }
   return indexTree(root, { children: (n) => n.children, tag: (n) => n.tag, attr: (n, k) => n.attrs[k] ?? null, text: (n) => convert ? convert(n.text) : n.text })
 }
 
 type Version = { id: string; kind: string; path: string; title: string; meta: string }
 export type StoredMark = { id: string; user: string; item: string; ch: number; start: number; end: number; quote: string; note: string | null; color: string; created: number; updated: number; deleted: number }
+// 指紋代表不可變內容；限制章數與總字數，避免全站查詢把整座書庫留在記憶體。
+const indices = new Map<string, string>()
+let indexSize = 0
+const INDEX_MAX = 256, INDEX_CHARS = 8_000_000
+function remember(key: string, text: string) {
+  if (text.length > INDEX_CHARS) return
+  indexSize -= indices.get(key)?.length ?? 0
+  indices.delete(key)
+  indices.set(key, text); indexSize += text.length
+  while (indices.size > INDEX_MAX || indexSize > INDEX_CHARS) {
+    const key = indices.keys().next().value!
+    indexSize -= indices.get(key)!.length; indices.delete(key)
+  }
+}
 
 // 不複製畫線：各版本都用原始 id 編輯／刪除，避免下一次換版又把已刪除的舊列接回來。
-export async function projectedMarks(db: Dbs, user: string, opts: { item?: string; limit?: number; images?: string | null } = {}) {
-  const versions = new Map((db.catalog.prepare('select id, kind, path, title, meta from versions').all() as Version[]).map((v) => [v.id, v]))
+export async function projectedMarks(db: Dbs, user: string, opts: { item?: string; limit?: number; images?: string | null; s2t?: boolean } = {}) {
+  const versions = new Map<string, Version | undefined>()
+  const version = (id: string) => {
+    if (!versions.has(id)) versions.set(id, db.catalog.prepare('select id, kind, path, title, meta from versions where id = ?').get(id) as Version | undefined)
+    return versions.get(id)
+  }
   const successors = new Map((db.user.prepare('select old, new from successors').all() as { old: string; new: string }[]).map((r) => [r.old, r.new]))
   const target = (id: string) => {
     const seen = new Set<string>()
-    while (successors.has(id)) {
-      if (seen.has(id)) return null
-      seen.add(id)
-      id = successors.get(id)!
+    while (!version(id)) {
+      if (seen.has(id) || !successors.has(id)) return null
+      seen.add(id); id = successors.get(id)!
     }
-    return versions.has(id) ? id : null
+    return id
   }
-  const texts = new Map<string, Promise<string[][]>>()
-  const chapterIndices = (v: Version) => {
-    if (!texts.has(v.id)) texts.set(v.id, (async () => {
-      const m = JSON.parse(v.meta)
-      const htmls = v.kind === 'md' ? [renderMd(readMd(v.path).body, opts.images ?? null)] : v.kind === 'epub' ? await Promise.all(m.chapters.map(async (ch: any) => {
-        const buf = await readEntry(v.path, ch.href)
-        if (!buf) throw new Error(`missing chapter: ${ch.href}`)
-        return sanitizeDoc(buf.toString('utf8'), ch.href, (p) => `/api/file/${v.id}/${p.split('/').map(encodeURIComponent).join('/')}`, (h) => {
-          const i = m.chapters.findIndex((c: any) => c.href === h)
-          return i < 0 ? null : i
-        }).html
-      })) : []
-      return htmls.map((html: string) => {
-        try {
-          const raw = htmlMarkIndex(html).T
-          const converted = htmlMarkIndex(html, s2t).T
-          return converted.length === raw.length ? [raw, converted] : [raw]
-        } catch { return [] }
-      })
-    })().catch(() => []))
-    return texts.get(v.id)!
+  let rows: StoredMark[]
+  if (opts.item) {
+    const predecessors = new Set([opts.item])
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const [old, next] of successors) if (predecessors.has(next) && !predecessors.has(old)) { predecessors.add(old); changed = true }
+    }
+    const query = db.user.prepare('select * from marks where user = ? and item = ? and deleted = 0')
+    rows = [...predecessors].flatMap((id) => query.all(user, id) as StoredMark[]).sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id))
+  } else rows = db.user.prepare('select * from marks where user = ? and deleted = 0 order by updated desc, id').all(user) as StoredMark[]
+  const books = new Map<string, { meta: any; convert: boolean; count: number; hrefs: Map<string, number>; blocked: boolean }>()
+  const book = (v: Version) => {
+    if (!books.has(v.id)) {
+      const meta = JSON.parse(v.meta)
+      const settings = db.user.prepare('select json from settings where user = ? and id = ?').get(user, v.id) as { json: string } | undefined
+      const convert = opts.s2t ?? (settings ? JSON.parse(settings.json).s2t : undefined) ?? !!meta.simplified
+      const pair = finalPairs(db).find((p) => p.text === v.id)
+      const map = pair ? db.catalog.prepare('select rate from cuemap where audio = ? and text = ?').get(pair.audio, v.id) as { rate: number } | undefined : undefined
+      books.set(v.id, { meta, convert, count: v.kind === 'md' ? 1 : meta.chapters?.length ?? 0, hrefs: new Map((meta.chapters ?? []).map((c: any, i: number) => [c.href, i])), blocked: v.kind === 'audio' || (map != null && map.rate < 0.5) })
+    }
+    return books.get(v.id)!
   }
-  const rows = db.user.prepare('select * from marks where user = ? and deleted = 0 order by updated desc, id').all(user) as StoredMark[]
+  const chapter = async (v: Version, n: number): Promise<string | null> => {
+    const b = book(v)
+    if (n < 0 || n >= b.count) return null
+    const key = `${v.id}:${n}:${+b.convert}`
+    if (indices.has(key)) {
+      const text = indices.get(key)!; indices.delete(key); indices.set(key, text); return text
+    }
+    await setImmediate()
+    try {
+      let html: string
+      if (v.kind === 'md') html = renderMd(readMd(v.path).body, opts.images ?? null)
+      else {
+        const href = b.meta.chapters[n].href
+        const buf = await readEntry(v.path, href)
+        if (!buf) return null
+        html = sanitizeDoc(buf.toString('utf8'), href, (p) => `/api/file/${v.id}/${p.split('/').map(encodeURIComponent).join('/')}`, (h) => b.hrefs.get(h) ?? null).html
+      }
+      const text = htmlMarkIndex(html, b.convert ? s2t : undefined).T
+      remember(key, text); return text
+    } catch { return null }
+  }
   const result = []
   for (const r of rows) {
     const item = target(r.item)
     if (opts.item && item !== opts.item) continue
-    const v = item ? versions.get(item) : undefined
+    const v = item ? version(item) : undefined
     let ch = r.ch, start = r.start, end = r.end
     let unresolved = !v
     if (v && r.item !== item) {
-      const chapters = await chapterIndices(v)
-      const q = indexWords(r.quote)
-      const at = (n: number, k: number) => q && chapters[n]?.some((t) => k >= 0 && t.slice(k, k + q.length) === q)
-      // 引文最多存 2000 字，原範圍可能更長；只在原位核對成功時保留完整範圍。
-      if (!(at(ch, start) && end > start && end <= (chapters[ch]?.[0].length ?? 0) && (q.length === end - start || r.quote.length === 2000))) {
-        const find = (n: number) => {
-          const hits = new Set<number>()
-          if (q) for (const t of chapters[n] ?? []) {
-            let k = t.indexOf(q)
-            while (k >= 0) { hits.add(k); k = t.indexOf(q, k + 1) }
+      const b = book(v), q = indexWords(r.quote)
+      const text = b.blocked ? null : await chapter(v, ch)
+      const at = text !== null && q && start >= 0 && text.slice(start, start + q.length) === q
+      if (b.blocked || (text === null && ch >= 0 && ch < b.count)) unresolved = true
+      else if (!(at && end > start && end <= (text?.length ?? 0) && (q.length === end - start || r.quote.length === 2000))) {
+        const find = (text: string | null, n: number) => {
+          const hits: { ch: number; start: number }[] = []
+          if (text !== null && q) {
+            let k = text.indexOf(q)
+            while (k >= 0 && hits.length < 2) { hits.push({ ch: n, start: k }); k = text.indexOf(q, k + 1) }
           }
-          return [...hits].map((start) => ({ ch: n, start }))
+          return hits
         }
-        let hits = find(ch)
-        if (!hits.length) hits = chapters.flatMap((_, n) => find(n))
+        let hits = !b.blocked && q.length >= 6 ? find(text, ch) : []
+        if (!hits.length && !b.blocked && q.length >= 12) {
+          for (let n = 0; n < b.count && hits.length < 2; n++) if (n !== ch) {
+            await setImmediate()
+            hits.push(...find(await chapter(v, n), n))
+          }
+        }
         start = -1
-        if (hits.length === 1) { ch = hits[0].ch; start = hits[0].start }
-        if (start < 0 || r.quote.length === 2000) unresolved = true
+        if (hits.length === 1 && r.quote.length !== 2000) { ch = hits[0].ch; start = hits[0].start }
+        if (start < 0) unresolved = true
         else end = start + q.length
       }
     }

@@ -1,5 +1,8 @@
 // 「存到手機」：把一本書用到的每個網址都存進快取，離線時由 service worker 拿出來
 import { getJson } from './api'
+import { prefs } from './prefs.svelte'
+
+export const marksUrl = (id: string, s2t: boolean) => `/api/marks/${id}?s2t=${s2t ? 1 : 0}`
 
 export const CACHE = 'tandem-books-v1'
 const KEY = 'tandem:offline'
@@ -9,6 +12,8 @@ type Item = {
   id: string
   title: string
   realKind: string
+  simplified: boolean
+  settings: { s2t?: boolean }
   chapters: unknown[]
   cover: string | null
   audio: { url: string; vtt: string; cover: string | null } | null
@@ -28,9 +33,9 @@ function setSaved(v: Record<string, Saved>) {
 export const isSaved = (id: string) => !!savedList()[id]
 
 // 修改成功就更新同一份離線清單，避免斷網重開時已刪除的畫線又出現。
-export async function cacheMarks(id: string, marks: unknown[]) {
+export async function cacheMarks(id: string, marks: unknown[], s2t: boolean) {
   try {
-    const url = `/api/marks/${id}`
+    const url = marksUrl(id, s2t)
     for (const name of await caches.keys()) {
       const cache = await caches.open(name)
       if (await cache.match(url)) await cache.put(url, new Response(JSON.stringify(marks), { headers: { 'Content-Type': 'application/json' } }))
@@ -50,7 +55,7 @@ async function download(id: string, into: string, withAudio: boolean, onProgress
     void navigator.storage?.persist?.()
     const cache = await caches.open(into)
     const item = await getJson<Item>(`/api/item/${id}`)
-    const urls = new Set<string>([`/api/item/${id}`, `/api/marks/${id}`])
+    const urls = new Set<string>([`/api/item/${id}`, marksUrl(id, item.settings.s2t ?? (prefs.s2t && item.simplified))])
     if (item.cover) urls.add(item.cover)
     if (item.audio) {
       urls.add(item.audio.vtt)

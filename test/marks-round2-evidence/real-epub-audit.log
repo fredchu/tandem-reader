@@ -1,0 +1,21 @@
+TAP version 13
+# R2 real EPUB audit: {"file":"/Users/fredchu/orca/workspaces/tandem-reader/tandem-marks-impl/test/fixtures/lunyu-vertical.epub","chapters":2,"rejected":0,"reasons":[]}
+# R2 real EPUB audit: {"file":"/Users/fredchu/dev/ttsebook/Think Again - Adam Grant.epub","chapters":23,"rejected":7,"reasons":[{"chapter":"OEBPS/cover.xhtml","reason":"Error: ambiguous HTML"},{"chapter":"OEBPS/title.xhtml","reason":"Error: ambiguous HTML"},{"chapter":"OEBPS/A-3.xhtml","reason":"Error: ambiguous HTML"},{"chapter":"OEBPS/A-5.xhtml","reason":"Error: ambiguous HTML"},{"chapter":"OEBPS/A-10.xhtml","reason":"Error: ambiguous HTML"},{"chapter":"OEBPS/A-14.xhtml","reason":"Error: ambiguous HTML"},{"chapter":"OEBPS/A-18.xhtml","reason":"Error: ambiguous HTML"}]}
+# R2 real EPUB audit: {"file":"/Users/fredchu/dev/audiblez/test/chinese.epub","chapters":3,"rejected":1,"reasons":[{"chapter":"OEBPS/wrap0000.xhtml","reason":"Error: ambiguous HTML"}]}
+# R2 real EPUB audit: {"file":"/Users/fredchu/calibre 書庫/John Schember/Quick Start Guide (1)/Quick Start Guide - John Schember.epub","chapters":14,"rejected":1,"reasons":[{"chapter":"text/titlepage.xhtml","reason":"Error: ambiguous HTML"}]}
+# R2 real EPUB audit: {"file":"/Users/fredchu/Media-work/prose/dushu379/dushu379_prose.epub","chapters":2,"rejected":1,"reasons":[{"chapter":"EPUB/text/cover.xhtml","reason":"Error: ambiguous HTML"}]}
+# Subtest: R2 \#4: report conservative projection acceptance for real EPUB chapters
+ok 1 - R2 \#4: report conservative projection acceptance for real EPUB chapters
+  ---
+  duration_ms: 121.065166
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 309.389625

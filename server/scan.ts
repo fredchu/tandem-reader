@@ -182,7 +182,10 @@ export async function runScan(cfg: Config, db: Dbs) {
         seen.add(id)
         // 後繼規則：同一路徑指紋變了＝新版
         const old = oldByPath.get(j.file)
-        if (old && old !== id) db.user.prepare('insert or replace into successors (old, new) values (?, ?)').run(old, id)
+        if (old && old !== id) {
+          db.user.prepare('delete from successors where old = ?').run(id)
+          db.user.prepare('insert or replace into successors (old, new) values (?, ?)').run(old, id)
+        }
       } catch (e) {
         // 掃描失敗只代表這次讀不到，不代表書被移除；壞檔的指紋也不能阻礙下次重試。
         for (const r of db.catalog.prepare('select id from versions where path = ?').all(j.file) as { id: string }[]) seen.add(r.id)

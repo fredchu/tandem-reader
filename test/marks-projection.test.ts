@@ -19,18 +19,21 @@ function fixture(t: any, text: string) {
 }
 
 test('Markdown projection shares rendered offsets, retains ambiguous and missing quotes, and isolates users', async (t) => {
-  const { db, add } = fixture(t, '# Added heading\n\nShifted **quotation**.\n\nRepeated text. Repeated text.\n\n最后一段。')
+  const { db, add } = fixture(t, '# Added heading\n\nShifted **quotation**.\n\nRepeated text. Repeated text.\n\n最后一段文字内容。')
   add('shift', 'Shifted quotation.', 0, 16)
   add('ambiguous', 'Repeated text.', 0, 12)
   add('missing', 'Removed paragraph.', 0, 16)
-  add('traditional', '最後一段。', 0, 4)
+  // 第二輪只用書本實際座標系；短引文不能靠另一套索引重定位。
+  db.catalog.prepare('update versions set meta = ? where id = ?').run('{"simplified":true}', 'C')
+  add('traditional', '最後一段文字內容。', 0, 8)
+  add('traditional-short', '最後一段', 0, 4)
   add('private', 'Shifted quotation.', 0, 16, 'someone-else')
   const rows = await projectedMarks(db, 'me', { item: 'C' })
-  assert.equal(rows.length, 4)
+  assert.equal(rows.length, 5)
   const shifted = rows.find((r) => r.id === 'shift')!
   assert.deepEqual([shifted.ch, shifted.start, shifted.end], [0, 'addedheading'.length, 'addedheadingshiftedquotation'.length])
   assert.equal(rows.find((r) => r.id === 'traditional')!.unresolved, false)
-  for (const id of ['ambiguous', 'missing']) {
+  for (const id of ['ambiguous', 'missing', 'traditional-short']) {
     const row = rows.find((r) => r.id === id)!
     assert.equal(row.ch, -1)
     assert.equal(row.unresolved, true)
@@ -55,8 +58,9 @@ test('successor cycle and missing catalog never loop or point global marks at an
   db.user.prepare('insert into successors values (?, ?)').run('C', 'A')
   let rows = await projectedMarks(db, 'me')
   assert.equal(rows.length, 1)
-  assert.equal(rows[0].item, null)
-  assert.equal(rows[0].unresolved, true)
+  // 活版本優先於過期的 successor；只有找不到任何活版本才列為遺失。
+  assert.equal(rows[0].item, 'C')
+  assert.equal(rows[0].unresolved, false)
   assert.equal(rows[0].quote, 'Text')
   db.user.prepare('delete from successors where old = ?').run('C')
   db.catalog.prepare('delete from versions').run()

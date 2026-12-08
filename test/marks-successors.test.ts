@@ -163,4 +163,50 @@ test('real API: appended EPUB, changed and moved quotes, full successor chain, e
   assert.equal((db.prepare('select deleted from marks where id = ?').get(second) as any).deleted, 1)
   assert.equal((db.prepare('select quote from marks where id = ?').get(second) as any).quote, 'Second quotation.')
   assert.deepEqual(db.prepare('select old, new from successors order by old').all(), [{ old: a, new: b }, { old: b, new: c }].sort((x, y) => x.old.localeCompare(y.old)))
+  await t.test('R2 #10: obsolete marks endpoint returns 404 rather than clearing offline highlights', async () => {
+    assert.equal((await fetch(url + `/api/marks/${a}?s2t=0`)).status, 404)
+  })
+  await t.test('R2 #2: real scan A-B-C-A removes reverse record and keeps old and new A marks', async () => {
+    writeFileSync(file, marksBook(chaptersA)); await api('/api/rescan', 'POST')
+    assert.equal(await scanned(c), a)
+    assert.equal(db.prepare('select * from successors where old = ?').get(a), undefined)
+    const newA = await add(a, 1, 'Opening.')
+    const rolled = await api(`/api/marks/${a}?s2t=0`)
+    assert.ok(rolled.some((m: any) => m.id === first))
+    assert.ok(rolled.some((m: any) => m.id === newA))
+  })
+  await t.test('R2 #8: edit a missing-book mark with null item without INSERT constraints', async () => {
+    const catalog = new Database(join(data, 'catalog.db'))
+    catalog.prepare('delete from versions where id = ?').run(a); catalog.close()
+    const lost = (await api('/api/marks')).find((m: any) => m.id === first)
+    assert.equal(lost.item, null)
+    await api('/api/marks', 'POST', { ...lost, note: 'Edited missing book', color: 'blue' })
+    const row = db.prepare('select * from marks where id = ?').get(first) as any
+    assert.equal(row.item, a); assert.equal(row.note, 'Edited missing book'); assert.equal(row.color, 'blue')
+  })
+  await t.test('R2 #3: real HTTP 300-chapter cold/warm and /api/now across 13 changed books', async () => {
+    const catalog = new Database(join(data, 'catalog.db'))
+    const user = (db.prepare('select user from marks limit 1').get() as any).user
+    const html = '<p>' + '這是一段測試大書章節索引的文字內容。'.repeat(1000) + '</p>'
+    const buffer = marksBook(Array(300).fill(html))
+    for (let i = 0; i < 13; i++) {
+      const id = `http-perf-${i}`, old = `http-old-${i}`, path = join(dir, id + '.epub')
+      writeFileSync(path, buffer)
+      catalog.prepare('insert into versions(id,kind,path,title,meta) values(?,?,?,?,?)').run(id, 'epub', path, id, JSON.stringify({ chapters: Array.from({ length: 300 }, (_, n) => ({ href: `OPS/c${n}.xhtml` })) }))
+      db.prepare('insert into successors values(?,?)').run(old, id)
+      const quote = '這是一段測試大書章節索引的文字內容'
+      db.prepare('insert into marks(id,user,item,ch,start,end,quote,color,created,updated) values(?,?,?,?,?,?,?,?,?,?)').run(id, user, old, 150, 0, quote.length, quote, 'line', Date.now(), Date.now())
+    }
+    catalog.close()
+    const timed = async (path: string) => { const start = performance.now(); const result = await api(path); return { ms: performance.now() - start, result } }
+    // now 先冷跑另一組座標系，避免單本 API 預熱影響全站數字。
+    const now = await timed('/api/now')
+    assert.equal(now.result.marks.filter((m: any) => m.item?.startsWith('http-perf-')).length, 13)
+    const first = await timed('/api/marks/http-perf-0?s2t=1')
+    const second = await timed('/api/marks/http-perf-0?s2t=1')
+    assert.equal(first.result[0].unresolved, false)
+    console.log(`R2 REAL HTTP: 300 chapters first=${first.ms.toFixed(2)}ms second=${second.ms.toFixed(2)}ms; /api/now first across 13 changed books=${now.ms.toFixed(2)}ms`)
+    assert.ok(second.ms < 50, `second=${second.ms}`)
+    assert.ok(now.ms < 2000, `now=${now.ms}`)
+  })
 })
