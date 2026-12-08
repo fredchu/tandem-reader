@@ -164,6 +164,7 @@ export async function runScan(cfg: Config, db: Dbs) {
       values (@id, @kind, @path, @source, @sourceLabel, @category, @title, @author, @lang, @identifier, @cover, @added, @meta)`)
     const exists = db.catalog.prepare('select path, meta from versions where id = ?')
     for (const j of jobs) {
+      let readEpub = false
       try {
         const hash = await fingerprint(db, j.vtt ?? j.file)
         // 音檔的網址版本另外帶音檔自己的大小與修改時間（見規劃第九之八節）
@@ -171,8 +172,10 @@ export async function runScan(cfg: Config, db: Dbs) {
         const prev = exists.get(id) as { path: string; meta: string } | undefined
         if (!prev || prev.path !== j.file || ((j.src.type === 'epub' || j.src.type === 'md') && JSON.parse(prev.meta).tocV !== 2)) {
           let row: VersionRow
-          if (j.src.type === 'epub') row = await scanEpub(j.file, j.src, id)
-          else if (j.src.type === 'md') row = scanMd(j.file, j.src, id)
+          if (j.src.type === 'epub') {
+            readEpub = true
+            row = await scanEpub(j.file, j.src, id)
+          } else if (j.src.type === 'md') row = scanMd(j.file, j.src, id)
           else row = scanAudio(j.file, j.vtt!, j.src, id)
           upsert.run(row)
         }
@@ -186,7 +189,7 @@ export async function runScan(cfg: Config, db: Dbs) {
         db.catalog.prepare('delete from files where path = ?').run(j.vtt ?? j.file)
         console.warn('scan fail', j.file, (e as Error).message)
       } finally {
-        if (j.src.type === 'epub') forget(j.file)
+        if (readEpub) await forget(j.file)
       }
       scanState.done++
     }
@@ -265,10 +268,11 @@ export async function pairAll(db: Dbs) {
   const probeGet = db.catalog.prepare('select hit from probes where audio = ? and text = ?')
   const probeSet = db.catalog.prepare('insert or replace into probes (audio, text, hit) values (?, ?, ?)')
   const epubs = texts.filter((t) => t.kind === 'epub')
-  const jobs = unpairedBooks.map((a) => {
-    const cues = parseVtt(readFileSync(JSON.parse(a.meta).vtt, 'utf8'))
+  const jobs = unpairedBooks.flatMap((a) => {
+    const cues = readAudioCues(a.meta)
+    if (!cues) return []
     const probes = [0.3, 0.5, 0.7].map((f) => norm(cues[Math.floor(cues.length * f)]?.text ?? '')).filter((p) => p.length >= 14)
-    return { a, probes, hits: [] as V[] }
+    return [{ a, probes, hits: [] as V[] }]
   })
   // 每本書只讀一次、一章一章比，比完就丟（整本串成一條字串，大書會把記憶體吃光）
   for (const e of epubs) {
@@ -324,13 +328,24 @@ export function finalPairs(db: Dbs) {
   return out
 }
 
+function readAudioCues(meta: string) {
+  try {
+    return parseVtt(readFileSync(JSON.parse(meta).vtt, 'utf8'))
+  } catch (error) {
+    // 保留的舊版本仍可能暫時讀不到字幕，不能阻斷其他書的配對與對齊。
+    console.warn('audio cues unavailable', (error as Error).message)
+    return null
+  }
+}
+
 export async function ensureCueMap(db: Dbs, audio: string, text: string) {
   const have = db.catalog.prepare('select 1 from cuemap where audio = ? and text = ?').get(audio, text)
   if (have) return
   const a = db.catalog.prepare('select meta, lang from versions where id = ?').get(audio) as { meta: string; lang: string } | undefined
   const t = db.catalog.prepare('select kind, path, meta from versions where id = ?').get(text) as { kind: string; path: string; meta: string } | undefined
   if (!a || !t) return
-  const cues = parseVtt(readFileSync(JSON.parse(a.meta).vtt, 'utf8'))
+  const cues = readAudioCues(a.meta)
+  if (!cues) return
   let chapters: string[] = []
   if (t.kind === 'epub') {
     const tm = JSON.parse(t.meta)

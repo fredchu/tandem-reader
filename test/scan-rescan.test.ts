@@ -8,7 +8,10 @@ import { syncBuiltinESMExports } from 'node:module'
 import { openDbs } from '../server/db.ts'
 import type { Config, Source } from '../server/config.ts'
 import { runScan, scanState } from '../server/scan.ts'
-import { readMeta, readEntry, forget, prepareForScan } from '../server/epub.ts'
+import { readMeta, readEntry, forget, prepareForScan, listEntries } from '../server/epub.ts'
+import yauzl from 'yauzl'
+
+process.env.TANDEM_SMB_CACHE_SETTLE_MS = '100'
 
 // 無壓縮 ZIP 讓測試能真正原地覆寫 EPUB，而不依賴外部 zip 指令或預先產生的書檔。
 function epub(title: string, chapter: string) {
@@ -75,8 +78,9 @@ function library(t: TestContext, type: 'epub' | 'md' = 'epub') {
     images: null, backupDir: null, scanHour: 3, hardcoverToken: null, sourceCovers: {},
   }
   const file = join(books, `book.${type}`)
-  t.after(() => {
-    forget(file)
+  t.after(async () => {
+    await forget(file)
+    await prepareForScan()
     db.catalog.close()
     db.user.close()
     rmSync(root, { recursive: true, force: true })
@@ -186,4 +190,69 @@ test('EPUB cache refresh holds new reads until every cached book can be reopened
   assert.equal(readFinished, false)
   await refreshing
   assert.equal((await reading).title, 'After refresh with new content')
+})
+
+test('rescan does not close an unchanged EPUB opened by a reader during the scan', async (t) => {
+  const l = library(t)
+  writeFileSync(l.file, epub('Unchanged book', 'Chapter'))
+  await runScan(l.cfg, l.db)
+  let reading: ReturnType<typeof listEntries> | undefined
+  let closes = 0
+  const open = yauzl.open
+  t.mock.method(yauzl, 'open', (path: string, options: yauzl.Options, cb: (err: Error | null, zip?: yauzl.ZipFile) => void) => {
+    open(path, options, (err, zip) => {
+      if (zip) {
+        const close = zip.close.bind(zip)
+        zip.close = () => { closes++; close() }
+      }
+      cb(err, zip)
+    })
+  })
+  const stat = fs.statSync
+  const statMock = t.mock.method(fs, 'statSync', (...args: Parameters<typeof fs.statSync>) => {
+    if (args[0] === l.file && !reading) reading = listEntries(l.file)
+    return stat(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { statMock.mock.restore(); syncBuiltinESMExports() })
+  await runScan(l.cfg, l.db)
+  await reading
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(reading)
+  assert.equal(closes, 0)
+  assert.match((await readEntry(l.file, 'OPS/chapter.xhtml'))!.toString(), /Chapter/)
+})
+
+test('rescan retains unreadable audio and continues both content pairing and cue alignment', async (t) => {
+  const l = library(t, 'md')
+  writeFileSync(l.file, '# Matching article\n\nSome chapter content for audio alignment.\n')
+  const audioDir = join(l.cfg.dataDir, 'audio')
+  mkdirSync(audioDir)
+  l.cfg.sources.push({ type: 'audio', path: audioDir, kind: 'book' })
+  const paths = ['paired', 'unpaired', 'healthy'].map((name) => join(audioDir, name))
+  for (const [i, path] of paths.entries()) {
+    writeFileSync(path + '.mp3', 'audio')
+    writeFileSync(path + '.json', JSON.stringify({ title: i === 1 ? 'Unmatched audio' : 'Matching article' }))
+    writeFileSync(path + '.vtt', `WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nSome chapter content for audio alignment ${i}.\n`)
+  }
+  await runScan(l.cfg, l.db)
+  const old = l.db.catalog.prepare("select id from versions where kind = 'audio' order by id").all()
+  assert.equal(old.length, 3)
+  l.db.catalog.prepare('delete from cuemap').run()
+  for (const path of paths.slice(0, 2)) writeFileSync(path + '.vtt', 'Changed but temporarily unreadable subtitle')
+  const read = fs.readFileSync
+  const reading = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof fs.readFileSync>) => {
+    if (paths.slice(0, 2).some((path) => args[0] === path + '.vtt')) throw new Error('subtitle unavailable')
+    return read(...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => { reading.mock.restore(); syncBuiltinESMExports() })
+  const warn = t.mock.method(console, 'warn')
+  await runScan(l.cfg, l.db)
+  assert.deepEqual(l.db.catalog.prepare("select id from versions where kind = 'audio' order by id").all(), old)
+  assert.equal(scanState.error, null)
+  assert.equal(scanState.running, false)
+  assert.equal(warn.mock.calls.filter(({ arguments: args }) => args[0] === 'scan fail').length, 2)
+  assert.equal(warn.mock.calls.filter(({ arguments: args }) => args[0] === 'audio cues unavailable').length, 2)
+  assert.equal((l.db.catalog.prepare('select count(*) as n from cuemap').get() as { n: number }).n, 1)
 })

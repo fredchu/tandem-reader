@@ -14,15 +14,37 @@ const cache = new Map<string, Promise<ZipIndex>>()
 const closing = new Set<Promise<void>>()
 let refreshing: Promise<void> | null = null
 
-// SMB 的延遲關檔與屬性快取各約一秒；只有所有把手都關閉後，NAS 上的覆寫才會對客戶端可見。
-const SMB_CACHE_SETTLE_MS = 3000
+function cacheWait(name: string, fallback: number) {
+  const value = Number(process.env[name] ?? fallback)
+  return Number.isFinite(value) && value >= 0 ? value : fallback
+}
 
 function closeIndex(p: Promise<ZipIndex>): Promise<void> {
-  const closed = p.then(({ zip }) => new Promise<void>((resolve, reject) => {
-    zip.once('close', resolve)
-    zip.once('error', reject)
-    zip.close()
-  }), () => {})
+  const closed = new Promise<void>((resolve) => {
+    let settled = false
+    let zip: yauzl.ZipFile | undefined
+    const finish = (error?: unknown) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      zip?.removeListener('close', onClose)
+      zip?.removeListener('error', onError)
+      if (error) console.warn('epub close warning', error)
+      resolve()
+    }
+    const onClose = () => finish()
+    const onError = (error: Error) => finish(error)
+    // 把手本身甚至開檔 Promise 都可能失去回應，不能讓一本書鎖住所有閱讀請求。
+    const timer = setTimeout(() => finish(new Error('close timed out')), cacheWait('TANDEM_EPUB_CLOSE_TIMEOUT_MS', 2000))
+    void p.then((index) => {
+      zip = index.zip
+      if (!settled) {
+        zip.once('close', onClose)
+        zip.once('error', onError)
+      }
+      try { zip.close() } catch (error) { finish(error) }
+    }, () => finish())
+  })
   closing.add(closed)
   void closed.finally(() => closing.delete(closed)).catch(() => {})
   return closed
@@ -34,14 +56,15 @@ export function prepareForScan(): Promise<void> {
   cache.clear()
   // 閱讀請求也要等這段空窗，否則剛關掉的檔案又被打開，SMB 仍會保留舊內容。
   refreshing = (async () => {
-    await Promise.all([...closing, ...indexes.map(closeIndex)])
-    await delay(SMB_CACHE_SETTLE_MS)
+    await Promise.allSettled([...closing, ...indexes.map(closeIndex)])
+    // SMB 的延遲關檔與屬性快取各約一秒，關檔後還需空窗才能看見 NAS 上的覆寫。
+    await delay(cacheWait('TANDEM_SMB_CACHE_SETTLE_MS', 3000))
   })().finally(() => { refreshing = null })
   return refreshing
 }
 
 async function openIndex(file: string): Promise<ZipIndex> {
-  if (refreshing) await refreshing
+  while (refreshing) await refreshing
   const hit = cache.get(file)
   if (hit) {
     cache.delete(file)
@@ -86,32 +109,55 @@ async function openIndex(file: string): Promise<ZipIndex> {
 
 // 讀檔時把檔尾多出來的 trim 個位元組當作不存在
 function openTrimmed(file: string, trim: number, cb: (err: Error | null, zip?: yauzl.ZipFile) => void) {
-  let fd: number
+  let fd: number | undefined
+  const closeFd = () => {
+    if (fd === undefined) return
+    const opened = fd
+    fd = undefined
+    closeSync(opened)
+  }
   let size: number
   try {
     fd = openSync(file, 'r')
     size = fstatSync(fd).size - trim
   } catch (e) {
+    try { closeFd() } catch (error) { console.warn('epub close warning', error) }
     return cb(e as Error)
   }
   class Trimmed extends yauzl.RandomAccessReader {
     _readStreamForRange(start: number, end: number) {
-      const b = Buffer.alloc(Math.max(0, end - start))
-      readSync(fd, b, 0, b.length, start)
-      return Readable.from([b])
+      return Readable.from((function* () {
+        const b = Buffer.alloc(Math.max(0, end - start))
+        const bytes = readSync(fd!, b, 0, b.length, start)
+        yield b.subarray(0, bytes)
+      })())
     }
     close(done: (err: Error | null) => void) {
-      closeSync(fd)
-      done(null)
+      let error: Error | null = null
+      try { closeFd() } catch (e) { error = e as Error }
+      done(error)
     }
   }
-  yauzl.fromRandomAccessReader(new Trimmed(), size, { lazyEntries: true, autoClose: false }, cb)
+  const reader = new Trimmed()
+  reader.on('error', (error) => console.warn('epub close warning', error))
+  const onOpen = (err: Error | null, zip?: yauzl.ZipFile) => {
+    if (err) {
+      // yauzl 開檔失敗不會交還 ZipFile，也不會替自訂 reader 釋放 fd。
+      try { closeFd() } catch (error) { console.warn('epub close warning', error) }
+    }
+    cb(err, zip)
+  }
+  try {
+    yauzl.fromRandomAccessReader(reader, size, { lazyEntries: true, autoClose: false }, onOpen)
+  } catch (error) {
+    onOpen(error as Error)
+  }
 }
 
 export function forget(file: string) {
   const p = cache.get(file)
   cache.delete(file)
-  if (p) void closeIndex(p).catch(() => {})
+  return p ? closeIndex(p) : Promise.resolve()
 }
 
 export async function readEntry(file: string, name: string): Promise<Buffer | null> {
@@ -124,7 +170,11 @@ export async function readEntry(file: string, name: string): Promise<Buffer | nu
       const chunks: Buffer[] = []
       s.on('data', (c: Buffer) => chunks.push(c))
       s.on('end', () => resolve(Buffer.concat(chunks)))
-      s.on('error', reject)
+      s.on('error', (error) => {
+        // yauzl 的解壓串流出錯不會自動釋放底層 reader 參照，必須主動銷毀才能關檔。
+        s.destroy()
+        reject(error)
+      })
     })
   })
 }
