@@ -20,3 +20,6 @@ users:
 scanHour: 3
 # Book ratings from Hardcover (optional). ／ 書的評分（選用）：Hardcover 帳號設定頁產生的通行碼
 # hardcoverToken: ...
+# Source logos for articles without a cover (optional): author or category → image file. ／ 沒有封面的文章用來源標誌（選用）：作者或分類 → 圖檔
+# sourceCovers:
+#   Some Newsletter: /books/logos/newsletter.jpg

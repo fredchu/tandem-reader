@@ -87,6 +87,12 @@ Who may sign in, and whose data is whose, is the `users` map in `tandem.yaml` (l
 
 誰能登入、資料算誰的，看 `tandem.yaml` 的 `users` 對照表（登入名 → 使用者代號），不在名單上的一律擋下。每個人的進度、畫線、設定分開，書和配對共用。
 
+### Covers ／ 封面
+
+The shelf shows each item's own cover, or its paired audiobook's. Articles (Markdown clippings) rarely have one: map an author or category to a logo with `sourceCovers:` in `tandem.yaml`, and those articles show the source's logo instead. The shelf can switch between a list and a cover grid (the button next to settings).
+
+書櫃顯示每本書自己的封面，沒有就用配對有聲書的封面。文章（Markdown 剪藏）多半沒有封面：在 `tandem.yaml` 的 `sourceCovers:` 把作者或分類對到一張標誌圖，那些文章就顯示來源的標誌。書櫃可以在清單和封面牆之間切換（設定旁邊的按鈕）。
+
 ### Book ratings ／ 書的評分
 
 Set `HARDCOVER_TOKEN` (environment) or `hardcoverToken:` (in `tandem.yaml`) to a token from your Hardcover account settings (Hardcover API → New API Key; read access is enough). After each scan the server looks up every EPUB on [Hardcover](https://hardcover.app) — by ISBN first, then by title and author — and the shelf shows the average rating for books with at least ten ratings. Results are kept for 30 days. Without a token nothing is sent anywhere.

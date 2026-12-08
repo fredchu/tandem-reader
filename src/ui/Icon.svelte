@@ -38,6 +38,8 @@
     <path d="M5 4h14v12l-4 4H5z" /><path d="M15 20v-4h4M9 9h6M9 13h4" />
   {:else if name === 'gear'}
     <path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><path d="M14 4.5h4v5h-4zM6 14.5h4v5H6z" />
+  {:else if name === 'grid'}
+    <path d="M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z" />
   {:else if name === 'search'}
     <path d="M10.5 4a6.5 6.5 0 110 13 6.5 6.5 0 010-13zM15.5 15.5L20 20" />
   {:else if name === 'zoom-in'}

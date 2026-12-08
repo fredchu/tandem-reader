@@ -5,6 +5,7 @@
   import { savedList, recentList } from '../lib/offline'
   import { player, now, go } from '../lib/session.svelte'
   import Icon from '../ui/Icon.svelte'
+  import { prefs, savePrefs } from '../lib/prefs.svelte'
 
   type Entry = {
     no?: number | null
@@ -17,6 +18,7 @@
     category: string | null
     added: number
     cover: boolean
+    coverUrl?: string | null
     audio: { id: string; duration: number } | null
     book: boolean
     bilingual: boolean
@@ -125,6 +127,12 @@
     limit = 60
     localStorage.setItem('tandem:q', v)
   }
+  // 封面載不到（離線、檔案不見）就改顯示沒有封面的樣子
+  let broken = $state<Record<string, boolean>>({})
+  function toggleView() {
+    prefs.shelfView = prefs.shelfView === 'grid' ? 'list' : 'grid'
+    savePrefs()
+  }
   const pct = (it: Entry) => Math.round((it.progress?.all ?? 0) * 100)
   const ago = (t: number) => {
     const d = (Date.now() - t) / 60000
@@ -134,11 +142,25 @@
   }
 </script>
 
+{#snippet cover(it: Entry, size: string)}
+  <span class="cv {size}" aria-hidden="true">
+    {#if it.coverUrl && !broken[it.id]}
+      <img src={it.coverUrl} alt="" loading="lazy" decoding="async" onerror={() => (broken[it.id] = true)} />
+    {:else}
+      <span class="cvph">{#each stripes(it.id) as c}<i style:background={c}></i>{/each}</span>
+      {#if size === 'lg'}<span class="cvname">{it.author || it.source}</span>{/if}
+    {/if}
+  </span>
+{/snippet}
+
 <div class="shelf">
   <header class="top">
     <div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="bar">
       <h1><span class="zh">並讀</span><span class="en cond">TANDEM</span></h1>
+      <button onclick={toggleView} aria-label={prefs.shelfView === 'grid' ? '改成清單' : '改成封面牆'} title={prefs.shelfView === 'grid' ? '改成清單' : '改成封面牆'}>
+        <Icon name={prefs.shelfView === 'grid' ? 'list' : 'grid'} />
+      </button>
       <button onclick={() => go('/pairs')} aria-label="配對有聲書"><Icon name="pair" /></button>
       <button onclick={() => go('/settings')} aria-label="設定"><Icon name="gear" /></button>
     </div>
@@ -173,6 +195,7 @@
         {#each resume as it (it.id)}
           <a class="jcard" href={`#/r/${it.id}`}>
             <span class="jstripe" aria-hidden="true">{#each stripes(it.id) as c}<i style:background={c}></i>{/each}</span>
+            {@render cover(it, 'xs')}
             <span class="jno cond" title="第 {it.no} 本進書庫">{catNo(it.no)}</span>
             <span class="jt">{it.title}</span>
             <span class="jm">{ago(it.progress!.at)}</span>
@@ -183,11 +206,31 @@
     </section>
   {/if}
 
+  {#if prefs.shelfView === 'grid'}
+  <ul class="wall" aria-label="書櫃">
+    {#each list.slice(0, limit) as it (it.id)}
+      <li>
+        <a class="tile" href={`#/r/${it.id}`}>
+          {@render cover(it, 'lg')}
+          {#if it.progress}<span class="tapebar"><i style:width={`${pct(it)}%`}></i></span>{/if}
+          <span class="tt">{it.title}</span>
+          <span class="tm">
+            <span class="no cond" title="第 {it.no} 本進書庫">{catNo(it.no)}</span>
+            {#if it.audio}<span class="tag a">有聲</span>{/if}
+            {#if saved[it.id]}<span class="tag s">已存</span>{/if}
+            {#if it.progress}<span class="p cond">{pct(it)}%</span>{/if}
+          </span>
+        </a>
+      </li>
+    {/each}
+  </ul>
+  {:else}
   <ul class="rack" aria-label="書櫃">
     {#each list.slice(0, limit) as it (it.id)}
       <li>
         <a class="spine" href={`#/r/${it.id}`}>
           <span class="st" aria-hidden="true"></span>
+          {@render cover(it, 'sm')}
           <span class="body">
             <span class="l1">
               <span class="no cond" title="第 {it.no} 本進書庫">{catNo(it.no)}</span>
@@ -210,6 +253,7 @@
       </li>
     {/each}
   </ul>
+  {/if}
   {#if list.length > limit}
     <button class="more" onclick={() => (limit += 60)}>再列 60 本（還有 {list.length - limit} 本）</button>
   {/if}
@@ -408,6 +452,119 @@
     display: block;
     height: 100%;
     background: var(--ink);
+  }
+  /* ---------- 封面：卡帶盒的窗口，圖片整張放進去，比例不合的地方露出外框色 ---------- */
+  .cv {
+    position: relative;
+    display: block;
+    flex: none;
+    overflow: hidden;
+    background: var(--tape);
+  }
+  .cv img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .cvph {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 5px;
+    display: flex;
+  }
+  .cvph i {
+    flex: 1;
+  }
+  .cvname {
+    position: absolute;
+    inset: 5px 0 0;
+    display: grid;
+    place-items: center;
+    padding: 10px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.4;
+    color: var(--tape-dim);
+    overflow-wrap: anywhere;
+  }
+  .cv.sm {
+    width: 40px;
+    height: 54px;
+    align-self: center;
+    margin-left: 10px;
+    outline: 1px solid var(--tape-line);
+  }
+  .cv.xs {
+    position: absolute;
+    left: 10px;
+    top: 16px;
+    width: 32px;
+    height: 44px;
+  }
+  .jcard {
+    padding-left: 52px;
+  }
+  .cv.lg {
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    outline: 1px solid var(--tape-line);
+  }
+  .wall {
+    list-style: none;
+    margin: 18px 0 0;
+    padding: 0 16px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 18px 12px;
+  }
+  @media (min-width: 700px) {
+    .wall {
+      grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+      gap: 22px 16px;
+    }
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    color: #fff;
+    text-decoration: none;
+  }
+  .tile .tapebar {
+    margin-top: -4px;
+  }
+  .tile:hover .tt {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .tt {
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .tm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    font-size: 12px;
+    color: var(--tape-dim);
+  }
+  .tm .no {
+    font-size: 13px;
+  }
+  .tm .p {
+    margin-left: auto;
+    font-size: 14px;
   }
   .rack {
     list-style: none;

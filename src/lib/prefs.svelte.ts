@@ -28,6 +28,7 @@ type Prefs = {
   sidebar: boolean // 寬螢幕時右邊固定的目錄欄
   controls: boolean // 下方的按鈕（播放器、上一頁下一頁、目錄）；收起時只留一條進度
   pageAnim: boolean // 翻頁時滑過去（電子紙一律不動）
+  shelfView: 'list' | 'grid' // 書櫃：清單或封面牆
 }
 const KEY = 'tandem:prefs'
 const defaults: Prefs = {
@@ -51,6 +52,7 @@ const defaults: Prefs = {
   sidebar: true,
   controls: false,
   pageAnim: true,
+  shelfView: 'list',
 }
 function load(): Prefs {
   try {

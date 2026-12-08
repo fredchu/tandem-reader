@@ -69,7 +69,7 @@ app.use('/api/*', async (c, next) => {
 // 書裡的檔案（圖片、字型、樣式）不准當網頁執行：惡意 EPUB 夾帶的 html／svg 跑不了程式
 app.use('/api/*', async (c, next) => {
   await next()
-  if (/^\/api\/(file|img|cover)\//.test(c.req.path)) {
+  if (/^\/api\/(file|img|cover|source-cover)\//.test(c.req.path)) {
     c.header('X-Content-Type-Options', 'nosniff')
     c.header('Content-Security-Policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src 'self'")
   }
@@ -158,6 +158,18 @@ function catNos(list: { id: string; added: number }[]) {
   return have
 }
 
+// 書庫顯示的封面：自己的封面 → 配對有聲書的封面 → 來源標誌（依作者，再依分類）
+function sourceCoverKey(r: Pick<Ver, 'author' | 'category'>) {
+  for (const k of [r.author, r.category]) if (k && cfg.sourceCovers[k]) return k
+  return null
+}
+function coverUrl(r: Ver, a: Ver | undefined) {
+  if (r.cover) return `/api/cover/${r.id}`
+  if (a?.cover) return `/api/cover/${a.id}`
+  const k = sourceCoverKey(r)
+  return k ? `/api/source-cover/${encodeURIComponent(k)}` : null
+}
+
 app.get('/api/library', (c) => {
   const { audioOf, textOf } = pairMaps()
   const rows = db.catalog.prepare('select id, kind, title, author, lang, sourceLabel, category, added, cover, meta from versions').all() as Ver[]
@@ -175,7 +187,7 @@ app.get('/api/library', (c) => {
     const p = prog.get(r.id)
     items.push({
       id: r.id, kind: r.kind, title: r.title, author: r.author, lang: r.lang, source: r.sourceLabel, category: r.category,
-      added: r.added, cover: !!(r.cover || a?.cover), audio: a ? { id: a.id, duration: am.duration } : null,
+      added: r.added, cover: !!(r.cover || a?.cover), coverUrl: coverUrl(r, a), audio: a ? { id: a.id, duration: am.duration } : null,
       book: r.kind === 'epub' || (r.kind === 'audio' && m.kind === 'book'),
       bilingual: !!m.bilingual, imageBook: !!m.imageBook, chapters: m.chapters?.length ?? 1,
       progress: p ? { ch: p.pos.ch ?? 0, all: p.pos.all ?? null, at: p.at } : null, simplified: !!m.simplified,
@@ -335,6 +347,13 @@ app.get('/api/cover/:id', async (c) => {
   }
   if (!existsSync(v.cover)) return c.text('', 404)
   return c.body(new Uint8Array(readFileSync(v.cover)), 200, { 'Content-Type': MIME[extname(v.cover).toLowerCase()] ?? 'image/jpeg' })
+})
+
+app.get('/api/source-cover/:key', (c) => {
+  const f = cfg.sourceCovers[c.req.param('key')]
+  if (!f || !existsSync(f)) return c.text('', 404)
+  c.header('Cache-Control', 'public, max-age=604800')
+  return c.body(new Uint8Array(readFileSync(f)), 200, { 'Content-Type': MIME[extname(f).toLowerCase()] ?? 'image/jpeg' })
 })
 
 // ---------- 聲音 ----------
