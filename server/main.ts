@@ -10,6 +10,7 @@ import { loadConfig } from './config.ts'
 import { openDbs } from './db.ts'
 import { runScan, scanState, finalPairs, ensureCueMap } from './scan.ts'
 import { updateRatings } from './ratings.ts'
+import { projectedMarks } from './marks.ts'
 import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
 import { readMd, renderMd, imgFile } from './md.ts'
 import { parseVtt } from '../shared/text.ts'
@@ -417,8 +418,8 @@ app.get('/api/progress/:id/history', (c) => {
 })
 
 // ---------- 畫線與備註 ----------
-app.get('/api/marks/:id', (c) =>
-  c.json(db.user.prepare('select * from marks where user = ? and item = ? and deleted = 0 order by ch, start').all(c.get('user'), c.req.param('id'))),
+app.get('/api/marks/:id', async (c) =>
+  c.json(await projectedMarks(db, c.get('user'), { item: c.req.param('id'), images: cfg.images })),
 )
 app.post('/api/marks', async (c) => {
   const b = await c.req.json().catch(() => null)
@@ -437,11 +438,10 @@ app.delete('/api/marks/:mid', (c) => {
   db.user.prepare('update marks set deleted = 1, updated = ? where id = ? and user = ?').run(Date.now(), c.req.param('mid'), c.get('user'))
   return c.json({ ok: true })
 })
-app.get('/api/marks', (c) => {
+app.get('/api/marks', async (c) => {
   const limit = Number(c.req.query('limit') ?? 50)
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) return c.json({ error: 'limit must be 1-500' }, 400)
-  const rows = db.user.prepare('select * from marks where user = ? and deleted = 0 order by updated desc limit ?').all(c.get('user'), limit) as any[]
-  return c.json(rows.map((r) => ({ ...r, title: getVer(r.item)?.title ?? '' })))
+  return c.json(await projectedMarks(db, c.get('user'), { limit, images: cfg.images }))
 })
 
 // ---------- 每本書的顯示設定 ----------
@@ -537,8 +537,8 @@ app.get('/api/now', async (c) => {
     k = Math.max(0, k)
     context = t.slice(Math.max(0, k - 800), k + 1500)
   }
-  const marks = (db.user.prepare('select item, ch, quote, note, updated from marks where user = ? and deleted = 0 order by updated desc limit 20').all(user) as any[]).map((r) => ({
-    title: getVer(r.item)?.title ?? '', item: r.item, chapter: r.ch, quote: r.quote, note: r.note, at: new Date(r.updated).toISOString(),
+  const marks = (await projectedMarks(db, user, { limit: 20, images: cfg.images })).map((r) => ({
+    title: r.title, item: r.item, chapter: r.ch, quote: r.quote, note: r.note, unresolved: r.unresolved, at: new Date(r.updated).toISOString(),
   }))
   return c.json({ user, current: recent[0] ?? null, context, recent, marks, help: '用 /api/text/<id>?ch=<章> 取整章文字；/api/toc/<id> 取目錄；/api/new?days=<天數> 取最近新增；/api/marks/<id> 取某本的畫線與備註' })
 })

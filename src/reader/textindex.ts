@@ -1,57 +1,18 @@
 import { isWord, norm, type Cue } from '../../shared/text'
+import { indexTree } from '../../shared/mark-index'
 
 // 把一個容器裡的文字攤平成「只有字和數字」的字串，並記住每個字在哪個文字節點的第幾格。
 // 對齊、畫線位置、閱讀位置都用這套算法數字數，伺服器那邊也一樣。
 export type TextIndex = { T: string; nodes: Text[]; ni: Int32Array; off: Int32Array }
 
-function isNoteref(n: Node, root: Element) {
-  for (let e = n.parentElement; e && e !== root; e = e.parentElement) {
-    if (e.tagName === 'A' || e.tagName === 'a') {
-      const t = e.getAttribute('epub:type') ?? ''
-      if (e.getAttribute('role') === 'doc-noteref' || /noteref/.test(t)) return true
-    }
-    if (e.tagName === 'SUP' && e.querySelector('a')) return true
-  }
-  return false
-}
-
 export function buildIndex(root: Element, skip?: string): TextIndex {
-  const nodes: Text[] = []
-  let T = ''
-  const ni: number[] = []
-  const off: number[] = []
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => {
-      const p = n.parentElement
-      if (!p || p.closest('script,style,[data-ui]')) return NodeFilter.FILTER_REJECT
-      if (skip && p.closest(skip)) return NodeFilter.FILTER_REJECT
-      if (isNoteref(n, root)) return NodeFilter.FILTER_REJECT
-      return NodeFilter.FILTER_ACCEPT
-    },
-  })
-  for (let n: Node | null; (n = walker.nextNode()); ) {
-    const t = n as Text
-    const s = t.data
-    let used = false
-    for (let i = 0; i < s.length; i++) {
-      // 用 code point 判斷；罕用字（擴充區）佔兩格，第二格跳過
-      const cp = s.codePointAt(i)!
-      const ch = String.fromCodePoint(cp)
-      if (isWord(ch)) {
-        if (!used) {
-          nodes.push(t)
-          used = true
-        }
-        T += ch.toLowerCase().length === ch.length ? ch.toLowerCase() : ch
-        for (let k = 0; k < ch.length; k++) {
-          ni.push(nodes.length - 1)
-          off.push(i + k)
-        }
-      }
-      if (cp > 0xffff) i++
-    }
-  }
-  return { T, nodes, ni: Int32Array.from(ni), off: Int32Array.from(off) }
+  const ix = indexTree<Node>(root, {
+    children: (n) => Array.from(n.childNodes),
+    tag: (n) => n.nodeType === Node.TEXT_NODE ? '#text' : (n as Element).tagName?.toLowerCase() ?? '',
+    attr: (n, name) => n.nodeType === Node.ELEMENT_NODE ? (n as Element).getAttribute(name) : null,
+    text: (n) => (n as Text).data,
+  }, skip ? (n) => n.nodeType === Node.ELEMENT_NODE && (n as Element).matches(skip) : undefined)
+  return { ...ix, nodes: ix.nodes as Text[] }
 }
 
 export function rangeOf(ix: TextIndex, start: number, end: number): Range | null {

@@ -5,7 +5,7 @@
   import { player, now, toast, go } from '../lib/session.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { catNo, stripes, fmtTime } from '../lib/catno'
-  import { isSaved, saveItem, isSaving, removeItem, keepRecent } from '../lib/offline'
+  import { isSaved, saveItem, isSaving, removeItem, keepRecent, cacheMarks } from '../lib/offline'
   import Icon from '../ui/Icon.svelte'
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
@@ -675,6 +675,7 @@
     if (!r?.ok) return toast('畫線沒存到，檢查網路後再試一次')
     const { id: mid } = await r.json()
     marks = book!.marks = [...marks, { ...body, id: mid, updated: Date.now() } as Mark]
+    void cacheMarks(id, marks)
     pins = book!.paintMarks()
     // 下一個畫面再畫一次：iPhone 有時不會因為標記改變而重畫
     requestAnimationFrame(() => book && (pins = book.paintMarks()))
@@ -692,6 +693,7 @@
       sel = null
       await createMark(editing.draft, text || null)
     }
+    void cacheMarks(id, marks)
     pins = book.paintMarks()
     editing = null
     picked = null
@@ -701,6 +703,7 @@
     const r = await send('DELETE', `/api/marks/${m.id}`).catch(() => null)
     if (!r?.ok) return toast('沒擦掉，檢查網路後再試一次')
     marks = book!.marks = marks.filter((x) => x.id !== m.id)
+    void cacheMarks(id, marks)
     pins = book!.paintMarks()
     picked = null
     editing = null
@@ -748,6 +751,10 @@
   }
 
   async function gotoMark(m: Mark) {
+    if (m.ch < 0) {
+      editing = { mark: m, draft: null, text: m.note ?? '' }
+      return
+    }
     rememberJump()
     if (!wide) sheet = ''
     if (m.ch !== ch) await openAt(m.ch, null)
@@ -1175,7 +1182,7 @@
           {/if}
           {#each [...marks].sort((a, b) => a.ch - b.ch || a.start - b.start) as m (m.id)}
             <button class="mk" onclick={() => gotoMark(m)}>
-              <span class="where">{item?.chapters?.[m.ch]?.title || `第 ${m.ch + 1} 段`}</span>
+              <span class="where">{m.ch < 0 ? '找不到原位' : item?.chapters?.[m.ch]?.title || `第 ${m.ch + 1} 段`}</span>
               <span class="q"><span>{m.quote}</span></span>
               {#if m.note}<span class="n">{m.note}</span>{/if}
             </button>
