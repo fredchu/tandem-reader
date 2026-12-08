@@ -1,5 +1,21 @@
 # Changelog ／ 更新紀錄
 
+## 0.8.0 - 2026-12-08
+
+### Features ／ 功能
+- Highlights and notes follow a book when its file is replaced with a new version under the same name (for example a daily issue that grows during the day). Each highlight is checked against the new text: if the passage is still there it stays in place, if it moved it is found again, and if it can no longer be found it is listed under 找不到原位 ("original spot not found") in the book's highlights, with its quote and note kept. Nothing is copied or deleted; editing or erasing a carried-over highlight changes the original one.
+  同檔名換成新版的書（例如一天內會變長的日報），畫線和備註會跟著接到新版。每條畫線都會對照新版的文字：原文還在就留在原位，換了位置就重新找到，找不到就列在畫線清單的「找不到原位」，引文和備註都保留。不會複製或刪除資料；在新版上改備註或擦掉，改的就是原本那一條。
+- Very short highlights, audiobook transcripts and chapters whose layout the server cannot read unambiguously are not guessed: their highlights are listed as 找不到原位 instead of being placed on the wrong words.
+  很短的畫線、有聲書逐字稿，以及伺服器無法確定版面的章節不會亂猜位置，畫線會列為「找不到原位」，不會畫到錯的字。
+
+### Fixes ／ 修正
+- A highlight that spans a footnote marker no longer stores the footnote number in its quote.
+  跨過註腳的畫線，引文不再夾帶註腳編號。
+- Books saved for offline reading keep showing their highlights after this update, even before they are opened online again.
+  存到手機的書在這次更新後，就算還沒連網打開過，離線時畫線也照常顯示。
+- A highlight on a book that has left the library can still have its note edited.
+  已經不在書庫的書，畫線的備註仍然可以修改。
+
 ## 0.7.1 - 2026-12-08
 
 ### Fixes ／ 修正

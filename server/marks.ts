@@ -57,7 +57,7 @@ const PROJECTION_MAX = 2048
 
 // 不複製畫線：各版本都用原始 id 編輯／刪除，避免下一次換版又把已刪除的舊列接回來。
 export async function projectedMarks(db: Dbs, user: string, opts: { item?: string; limit?: number; images?: string | null; s2t?: boolean } = {}) {
-  // Independent catalogs can reuse an id (notably test/import databases); never share failures.
+  // 不同資料庫可能出現同一個編號（例如測試），快取要分開，不能互相沿用失敗結果。
   let namespace = indexNamespaces.get(db)
   if (namespace === undefined) { namespace = nextNamespace++; indexNamespaces.set(db, namespace) }
   let projected = projections.get(db)
@@ -131,8 +131,8 @@ export async function projectedMarks(db: Dbs, user: string, opts: { item?: strin
     let unresolved = !v
     if (v && r.item !== item) {
       const b = book(v), q = indexWords(r.quote)
-      // Only immutable source coordinates, quote, target fingerprint and coordinate system.
-      // Pairing can change independently: always check blocked before consulting the cache.
+      // 鍵只放不會變的東西：原始位置、引文、目標版本指紋、座標系。
+      // 配對可能另外改變，所以先判斷 blocked 再查快取。
       const key = JSON.stringify([r.item, r.ch, r.start, r.end, r.quote, v.id, b.convert])
       const hit = !b.blocked ? projected.get(key) : undefined
       if (hit) {
