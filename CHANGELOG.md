@@ -1,5 +1,15 @@
 # Changelog ／ 更新紀錄
 
+## 0.7.1 - 2026-12-08
+
+### Fixes ／ 修正
+- Replacing a book file with new content under the same name is picked up on the next rescan. Before, the server kept recently read books open, and on a network share (SMB) an open file keeps showing its old contents, so the rescan read old or mixed data. A rescan now closes every cached book first and waits a moment (3 s by default, `TANDEM_SMB_CACHE_SETTLE_MS`) before listing files; reading pauses for that moment.
+  同檔名換成新內容的書，下次重掃會讀到新版。以前伺服器會讓最近讀過的書一直開著，放在網路磁碟（SMB）上的檔案開著時會一直看到舊內容，重掃就讀到舊的或新舊混雜的資料。現在重掃前先關掉所有暫存的書，等一下（預設 3 秒，可用 `TANDEM_SMB_CACHE_SETTLE_MS` 調整）再列檔；這段時間讀書會稍等。
+- A book that fails to scan stays on the shelf instead of disappearing, and is read again on the next rescan.
+  掃描失敗的書會留在書櫃上，不會消失，下次重掃再讀一次。
+- A read error inside a book, a file that will not close, or an audiobook whose subtitles cannot be read no longer stalls or aborts the whole rescan.
+  書裡某段讀取出錯、某個檔關不掉、或某本有聲書的字幕讀不到，都不會再讓整次重掃卡住或中斷。
+
 ## 0.7.0 - 2026-12-08
 
 ### Features ／ 功能
