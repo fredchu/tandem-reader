@@ -1322,7 +1322,8 @@
     align-items: center;
     border: 1.5px solid var(--tape-line);
     background: var(--tape);
-    color: var(--card);
+    /* 磁帶上的字一律用 --tape-ink；--card 在夜間／墨色主題跟磁帶幾乎同色，字會看不見 */
+    color: var(--tape-ink);
   }
   /* 手機：工具列放下面，單手拇指搆得到 */
   @media (max-width: 600px) {

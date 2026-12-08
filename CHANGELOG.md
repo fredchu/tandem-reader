@@ -1,5 +1,11 @@
 # Changelog ／ 更新紀錄
 
+## 0.8.1 - 2026-12-08
+
+### Fixes ／ 修正
+- The zoom toolbar under an enlarged picture is readable in the night, ink and navy themes. Its text used the page colour, which in those themes is almost the same dark brown as the toolbar.
+  放大圖片時下方的縮放工具列，在夜間、墨色、海軍主題也看得清楚。原本字用的是頁面底色，在這幾種主題跟工具列幾乎同樣深。
+
 ## 0.8.0 - 2026-12-08
 
 ### Features ／ 功能
