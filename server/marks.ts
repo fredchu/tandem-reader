@@ -36,22 +36,34 @@ export function htmlMarkIndex(html: string, convert?: (s: string) => string) {
 type Version = { id: string; kind: string; path: string; title: string; meta: string }
 export type StoredMark = { id: string; user: string; item: string; ch: number; start: number; end: number; quote: string; note: string | null; color: string; created: number; updated: number; deleted: number }
 // 指紋代表不可變內容；限制章數與總字數，避免全站查詢把整座書庫留在記憶體。
-const indices = new Map<string, string>()
-let indexSize = 0
-const INDEX_MAX = 256, INDEX_CHARS = 8_000_000
-function remember(key: string, text: string) {
-  if (text.length > INDEX_CHARS) return
+const indices = new Map<string, string | null>()
+const indexNamespaces = new WeakMap<Dbs, number>()
+let indexSize = 0, nextNamespace = 0
+const INDEX_MAX = 1024, INDEX_CHARS = 8_000_000
+function remember(key: string, text: string | null) {
+  if ((text?.length ?? 0) > INDEX_CHARS) return
   indexSize -= indices.get(key)?.length ?? 0
   indices.delete(key)
-  indices.set(key, text); indexSize += text.length
+  indices.set(key, text); indexSize += text?.length ?? 0
   while (indices.size > INDEX_MAX || indexSize > INDEX_CHARS) {
     const key = indices.keys().next().value!
-    indexSize -= indices.get(key)!.length; indices.delete(key)
+    indexSize -= indices.get(key)?.length ?? 0; indices.delete(key)
   }
 }
 
+type Projection = Readonly<{ ch: number; start: number; end: number; unresolved: boolean }>
+const projections = new WeakMap<Dbs, Map<string, Projection>>()
+const PROJECTION_MAX = 2048
+
 // 不複製畫線：各版本都用原始 id 編輯／刪除，避免下一次換版又把已刪除的舊列接回來。
 export async function projectedMarks(db: Dbs, user: string, opts: { item?: string; limit?: number; images?: string | null; s2t?: boolean } = {}) {
+  // Independent catalogs can reuse an id (notably test/import databases); never share failures.
+  let namespace = indexNamespaces.get(db)
+  if (namespace === undefined) { namespace = nextNamespace++; indexNamespaces.set(db, namespace) }
+  let projected = projections.get(db)
+  if (!projected) { projected = new Map(); projections.set(db, projected) }
+  const audioOf = new Map<string, string>()
+  for (const p of finalPairs(db)) audioOf.set(p.text, p.audio)
   const versions = new Map<string, Version | undefined>()
   const version = (id: string) => {
     if (!versions.has(id)) versions.set(id, db.catalog.prepare('select id, kind, path, title, meta from versions where id = ?').get(id) as Version | undefined)
@@ -83,8 +95,8 @@ export async function projectedMarks(db: Dbs, user: string, opts: { item?: strin
       const meta = JSON.parse(v.meta)
       const settings = db.user.prepare('select json from settings where user = ? and id = ?').get(user, v.id) as { json: string } | undefined
       const convert = opts.s2t ?? (settings ? JSON.parse(settings.json).s2t : undefined) ?? !!meta.simplified
-      const pair = finalPairs(db).find((p) => p.text === v.id)
-      const map = pair ? db.catalog.prepare('select rate from cuemap where audio = ? and text = ?').get(pair.audio, v.id) as { rate: number } | undefined : undefined
+      const aId = audioOf.get(v.id)
+      const map = aId && version(aId) ? db.catalog.prepare('select rate from cuemap where audio = ? and text = ?').get(aId, v.id) as { rate: number } | undefined : undefined
       books.set(v.id, { meta, convert, count: v.kind === 'md' ? 1 : meta.chapters?.length ?? 0, hrefs: new Map((meta.chapters ?? []).map((c: any, i: number) => [c.href, i])), blocked: v.kind === 'audio' || (map != null && map.rate < 0.5) })
     }
     return books.get(v.id)!
@@ -92,9 +104,9 @@ export async function projectedMarks(db: Dbs, user: string, opts: { item?: strin
   const chapter = async (v: Version, n: number): Promise<string | null> => {
     const b = book(v)
     if (n < 0 || n >= b.count) return null
-    const key = `${v.id}:${n}:${+b.convert}`
+    const key = `${namespace}:${v.id}:${n}:${+b.convert}`
     if (indices.has(key)) {
-      const text = indices.get(key)!; indices.delete(key); indices.set(key, text); return text
+      const text = indices.get(key) ?? null; indices.delete(key); indices.set(key, text); return text
     }
     await setImmediate()
     try {
@@ -103,12 +115,12 @@ export async function projectedMarks(db: Dbs, user: string, opts: { item?: strin
       else {
         const href = b.meta.chapters[n].href
         const buf = await readEntry(v.path, href)
-        if (!buf) return null
+        if (!buf) { remember(key, null); return null }
         html = sanitizeDoc(buf.toString('utf8'), href, (p) => `/api/file/${v.id}/${p.split('/').map(encodeURIComponent).join('/')}`, (h) => b.hrefs.get(h) ?? null).html
       }
       const text = htmlMarkIndex(html, b.convert ? s2t : undefined).T
       remember(key, text); return text
-    } catch { return null }
+    } catch { remember(key, null); return null }
   }
   const result = []
   for (const r of rows) {
@@ -119,29 +131,42 @@ export async function projectedMarks(db: Dbs, user: string, opts: { item?: strin
     let unresolved = !v
     if (v && r.item !== item) {
       const b = book(v), q = indexWords(r.quote)
-      const text = b.blocked ? null : await chapter(v, ch)
-      const at = text !== null && q && start >= 0 && text.slice(start, start + q.length) === q
-      if (b.blocked || (text === null && ch >= 0 && ch < b.count)) unresolved = true
-      else if (!(at && end > start && end <= (text?.length ?? 0) && (q.length === end - start || r.quote.length === 2000))) {
-        const find = (text: string | null, n: number) => {
-          const hits: { ch: number; start: number }[] = []
-          if (text !== null && q) {
-            let k = text.indexOf(q)
-            while (k >= 0 && hits.length < 2) { hits.push({ ch: n, start: k }); k = text.indexOf(q, k + 1) }
+      // Only immutable source coordinates, quote, target fingerprint and coordinate system.
+      // Pairing can change independently: always check blocked before consulting the cache.
+      const key = JSON.stringify([r.item, r.ch, r.start, r.end, r.quote, v.id, b.convert])
+      const hit = !b.blocked ? projected.get(key) : undefined
+      if (hit) {
+        ({ ch, start, end, unresolved } = hit)
+        projected.delete(key); projected.set(key, hit)
+      } else {
+        const text = b.blocked ? null : await chapter(v, ch)
+        const at = text !== null && q && start >= 0 && text.slice(start, start + q.length) === q
+        if (b.blocked || (text === null && ch >= 0 && ch < b.count)) unresolved = true
+        else if (!(at && end > start && end <= (text?.length ?? 0) && (q.length === end - start || r.quote.length === 2000))) {
+          const find = (text: string | null, n: number) => {
+            const hits: { ch: number; start: number }[] = []
+            if (text !== null && q) {
+              let k = text.indexOf(q)
+              while (k >= 0 && hits.length < 2) { hits.push({ ch: n, start: k }); k = text.indexOf(q, k + 1) }
+            }
+            return hits
           }
-          return hits
-        }
-        let hits = !b.blocked && q.length >= 6 ? find(text, ch) : []
-        if (!hits.length && !b.blocked && q.length >= 12) {
-          for (let n = 0; n < b.count && hits.length < 2; n++) if (n !== ch) {
-            await setImmediate()
-            hits.push(...find(await chapter(v, n), n))
+          let hits = !b.blocked && q.length >= 6 ? find(text, ch) : []
+          if (!hits.length && !b.blocked && q.length >= 12 && r.quote.length !== 2000) {
+            for (let n = 0; n < b.count && hits.length < 2; n++) if (n !== ch) {
+              await setImmediate()
+              hits.push(...find(await chapter(v, n), n))
+            }
           }
+          start = -1
+          if (hits.length === 1 && r.quote.length !== 2000) { ch = hits[0].ch; start = hits[0].start }
+          if (start < 0) unresolved = true
+          else end = start + q.length
         }
-        start = -1
-        if (hits.length === 1 && r.quote.length !== 2000) { ch = hits[0].ch; start = hits[0].start }
-        if (start < 0) unresolved = true
-        else end = start + q.length
+        if (!b.blocked) {
+          projected.set(key, Object.freeze({ ch, start, end, unresolved }))
+          if (projected.size > PROJECTION_MAX) projected.delete(projected.keys().next().value!)
+        }
       }
     }
     result.push({ ...r, item, ch: unresolved ? -1 : ch, start: unresolved ? -1 : start, end: unresolved ? -1 : end, unresolved, title: v?.title ?? '書檔已不在書庫', origin: { item: r.item, ch: r.ch, start: r.start, end: r.end } })

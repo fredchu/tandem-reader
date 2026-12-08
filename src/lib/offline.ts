@@ -35,10 +35,13 @@ export const isSaved = (id: string) => !!savedList()[id]
 // 修改成功就更新同一份離線清單，避免斷網重開時已刪除的畫線又出現。
 export async function cacheMarks(id: string, marks: unknown[], s2t: boolean) {
   try {
-    const url = marksUrl(id, s2t)
+    const url = marksUrl(id, s2t), legacy = `/api/marks/${id}`
     for (const name of await caches.keys()) {
       const cache = await caches.open(name)
-      if (await cache.match(url)) await cache.put(url, new Response(JSON.stringify(marks), { headers: { 'Content-Type': 'application/json' } }))
+      if (await cache.match(url) || await cache.match(legacy) || await cache.match(`/api/item/${id}`)) {
+        await cache.put(url, new Response(JSON.stringify(marks), { headers: { 'Content-Type': 'application/json' } }))
+        await cache.delete(legacy)
+      }
     }
   } catch { /* 手機空間不足不影響伺服器已存好的畫線 */ }
 }

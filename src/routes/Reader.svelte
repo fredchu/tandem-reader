@@ -217,7 +217,7 @@
       await tick()
       book = new Book(it, host, root, styleHost)
       await book.loadCues()
-      marks = book.marks = (cached ? await cachedJson<Mark[]>(markUrl) : null) ?? (await freshMarks.catch(() => []))
+      marks = book.marks = (cached ? (await cachedJson<Mark[]>(markUrl)) ?? (await cachedJson<Mark[]>(`/api/marks/${id}`)) : null) ?? (await freshMarks.catch(() => []))
       const pos = pickPos(it)
       seenAt = pos?.at ?? 0
       if (mine && player.time) {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
+import { createServer as createHttpServer, request } from 'node:http'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -160,6 +161,81 @@ test('real API: appended EPUB, changed and moved quotes, full successor chain, e
     assert.deepEqual(await evaluate(`Array.from(CSS.highlights.get('mark') ?? [], r => r.toString())`), ['Alpha quotation!'], 'repositioned mark paints the correct text in the real DOM')
     console.log('Real reader UI: unresolved quote and note visible; editor saves to original id; repositioned highlight paints Alpha quotation; screenshot /tmp/tandem-marks-ui.png')
   })
+  if (process.env.TANDEM_MARKS_UI === '1') await t.test('R3 #1: real Chrome offline Reader restores legacy-only marks cache and migrates it after editing', async (t) => {
+    // CDP's page offline flag does not cover SW fetches: cut the origin network too.
+    let offline = false
+    const proxy = createHttpServer((req, res) => {
+      if (offline) { req.socket.destroy(); return }
+      const upstream = request(url + req.url, { method: req.method, headers: req.headers }, (reply) => {
+        res.writeHead(reply.statusCode!, reply.headers); reply.pipe(res)
+      })
+      upstream.on('error', () => res.destroy()); req.pipe(upstream)
+    })
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+    t.after(() => { proxy.closeAllConnections(); proxy.close() })
+    const proxyAddress = proxy.address()
+    assert.ok(proxyAddress && typeof proxyAddress !== 'string')
+    await markBrowser(`http://127.0.0.1:${proxyAddress.port}/#/r/${c}`, async (rawEvaluate, command) => {
+      const evaluate = async (expression: string) => {
+        try { return await rawEvaluate(expression) }
+        catch (e) { throw new Error(`${e}: ${expression.slice(0, 180)}`) }
+      }
+      const wait = async (expression: string) => {
+        for (let i = 0; i < 150; i++) {
+          try { if (await evaluate(expression)) return } catch { /* navigation */ }
+          await new Promise((resolve) => setTimeout(resolve, 100))
+        }
+        assert.fail('Chrome did not reach: ' + expression + '\n' + await evaluate('document.body.innerText'))
+      }
+      await wait(`!!document.querySelector('button[aria-label="目錄"]')`)
+      // Production auto-registers on HTTPS/localhost; this server binds 127.0.0.1.
+      await evaluate(`navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => true)`)
+      await wait('!!navigator.serviceWorker.controller')
+      // The first page load can precede SW activation; explicitly warm its immutable assets.
+      await evaluate(`Promise.all(performance.getEntriesByType('resource').map(e => e.name).filter(u => u.includes('/assets/')).map(u => fetch(u))) .then(() => true)`)
+      await evaluate(`(async () => {
+        const cache = await caches.open('tandem-books-v1');
+        for (const path of ['/api/item/${c}', '/api/doc/${c}/0', '/api/doc/${c}/1', '/api/doc/${c}/2', '/api/doc/${c}/3']) {
+          const response = await fetch(path); if (response.ok) await cache.put(path, response);
+        }
+        await cache.put('/api/marks/${c}', await fetch('/api/marks/${c}?s2t=0'));
+        for (const name of await caches.keys()) {
+          const store = await caches.open(name);
+          for (const key of await store.keys()) if (new URL(key.url).pathname === '/api/marks/${c}' && new URL(key.url).search) await store.delete(key);
+        }
+        return true;
+      })()`)
+      assert.equal(await evaluate(`caches.match('/api/marks/${c}?s2t=0').then(Boolean)`), false)
+      offline = true
+      await command('Network.enable')
+      await command('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
+      assert.equal(await evaluate(`fetch('/api/status').then(() => false, () => true)`), true, 'real network is offline')
+      await command('Page.reload')
+      await wait(`!!document.querySelector('button[aria-label="目錄"]')`)
+      await evaluate(`document.querySelector('button[aria-label="目錄"]').click()`)
+      await wait(`Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim().startsWith('畫線'))`)
+      await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim().startsWith('畫線')).click()`)
+      await wait(`document.querySelectorAll('.mk').length === 3`)
+      const quotes = await evaluate(`Array.from(document.querySelectorAll('.mk'), b => b.textContent)`)
+      assert.ok(quotes.some((s: string) => s.includes('Alpha quotation!')))
+      await evaluate(`Array.from(document.querySelectorAll('.mk')).find(b => b.textContent.includes('Alpha quotation!')).click()`)
+      await wait(`Array.from(CSS.highlights.get('mark') ?? [], r => r.toString()).includes('Alpha quotation!')`)
+      assert.equal(await evaluate(`caches.match('/api/marks/${c}?s2t=0').then(Boolean)`), false, 'no new key supplied the offline highlight')
+      offline = false
+      await command('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+      await evaluate(`document.querySelector('button[aria-label="目錄"]').click()`)
+      await wait(`Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim().startsWith('畫線'))`)
+      await evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim().startsWith('畫線')).click()`)
+      await wait(`document.querySelectorAll('.mk').length === 3`)
+      await evaluate(`Array.from(document.querySelectorAll('.mk')).find(b => b.textContent.includes('找不到原位')).click()`)
+      await wait(`!!document.querySelector('.editor textarea')`)
+      await evaluate(`const field = document.querySelector('.editor textarea'); field.value = 'R3 migrated note'; field.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('.editor .primary').click()`)
+      await wait(`caches.match('/api/marks/${c}').then(r => !r)`)
+      const migrated = await evaluate(`caches.match('/api/marks/${c}?s2t=0').then(r => r.json())`)
+      assert.equal(migrated.find((m: any) => m.id === bNew).note, 'R3 migrated note')
+      console.log('R3 real Chrome: offline legacy-only cache restored 3 marks, painted Alpha quotation, then editing migrated to s2t key and removed legacy key')
+    })
+  })
   assert.equal((db.prepare('select deleted from marks where id = ?').get(second) as any).deleted, 1)
   assert.equal((db.prepare('select quote from marks where id = ?').get(second) as any).quote, 'Second quotation.')
   assert.deepEqual(db.prepare('select old, new from successors order by old').all(), [{ old: a, new: b }, { old: b, new: c }].sort((x, y) => x.old.localeCompare(y.old)))
@@ -184,7 +260,7 @@ test('real API: appended EPUB, changed and moved quotes, full successor chain, e
     const row = db.prepare('select * from marks where id = ?').get(first) as any
     assert.equal(row.item, a); assert.equal(row.note, 'Edited missing book'); assert.equal(row.color, 'blue')
   })
-  await t.test('R2 #3: real HTTP 300-chapter cold/warm and /api/now across 13 changed books', async () => {
+  await t.test('R2 #3 / R3 #2: real HTTP 300-chapter cold/warm, three deleted quotes and /api/now across 13 changed books', async () => {
     const catalog = new Database(join(data, 'catalog.db'))
     const user = (db.prepare('select user from marks limit 1').get() as any).user
     const html = '<p>' + '這是一段測試大書章節索引的文字內容。'.repeat(1000) + '</p>'
@@ -208,5 +284,14 @@ test('real API: appended EPUB, changed and moved quotes, full successor chain, e
     console.log(`R2 REAL HTTP: 300 chapters first=${first.ms.toFixed(2)}ms second=${second.ms.toFixed(2)}ms; /api/now first across 13 changed books=${now.ms.toFixed(2)}ms`)
     assert.ok(second.ms < 50, `second=${second.ms}`)
     assert.ok(now.ms < 2000, `now=${now.ms}`)
+    for (let i = 0; i < 3; i++) {
+      const quote = `原段已經刪除不會出現在任何章節的長引文${i}`
+      db.prepare('insert into marks(id,user,item,ch,start,end,quote,color,created,updated) values(?,?,?,?,?,?,?,?,?,?)').run(`http-deleted-${i}`, user, 'http-old-0', 0, 0, quote.length, quote, 'line', Date.now(), Date.now())
+    }
+    const deletedFirst = await timed('/api/marks/http-perf-0?s2t=1')
+    const deletedSecond = await timed('/api/marks/http-perf-0?s2t=1')
+    assert.equal(deletedSecond.result.filter((m: any) => m.unresolved).length, 3)
+    console.log(`R3 REAL HTTP: 300 chapters / 3 deleted long quotes first=${deletedFirst.ms.toFixed(2)}ms second=${deletedSecond.ms.toFixed(2)}ms`)
+    assert.ok(deletedSecond.ms < 50, `deleted second=${deletedSecond.ms}`)
   })
 })
