@@ -3,7 +3,7 @@ import { createReadStream, readdirSync, statSync, existsSync, readFileSync } fro
 import { join, relative, basename, extname, dirname, resolve, sep } from 'node:path'
 import type { Config, Source } from './config.ts'
 import type { Dbs } from './db.ts'
-import { readMeta, readEntry, docText, forget, anchorId } from './epub.ts'
+import { readMeta, readEntry, docText, forget, anchorId, prepareForScan } from './epub.ts'
 import { readMd, mdTitle, renderMd, addHeadingIds } from './md.ts'
 import { parseVtt, titleKey, cjkRatio, coarseAlign, norm, cleanTitle, isSimplified } from '../shared/text.ts'
 
@@ -44,7 +44,8 @@ function sha256(path: string): Promise<string> {
   })
 }
 
-// 指紋＝整個檔案的 SHA-256；大小與修改時間沒變就不重算
+// 指紋＝整個檔案的 SHA-256；大小與修改時間沒變就不重算。
+// 已知限制：同大小且 mtime 未變的覆寫可能偵測不到；SMB 的 ctime 尚無可靠量測，不能拿來保證換檔判定。
 async function fingerprint(db: Dbs, path: string) {
   const st = statSync(path)
   const row = db.catalog.prepare('select size, mtime, hash from files where path = ?').get(path) as { size: number; mtime: number; hash: string } | undefined
@@ -80,7 +81,6 @@ async function scanEpub(file: string, src: Source, id: string): Promise<VersionR
       ...(s.subs?.length ? { subs: s.subs.map(({ title, frag }) => ({ title, id: anchorId(s.href, frag) })) } : {}),
     })
   }
-  forget(file)
   const imageBook = textLen < 2000 && images > 20
   const zhChars = /^zh/i.test(m.lang)
   return {
@@ -140,6 +140,9 @@ export async function runScan(cfg: Config, db: Dbs) {
   if (scanState.running) return
   Object.assign(scanState, { running: true, startedAt: Date.now(), done: 0, total: 0, error: null, step: '列出檔案' })
   try {
+    // 必須早於 walk/stat 與指紋快取判斷；開著 EPUB 時，SMB 連檔案大小都可能仍是舊的。
+    scanState.step = '等待書檔快取更新'
+    await prepareForScan()
     const jobs: { src: Source; file: string; vtt?: string }[] = []
     for (const src of cfg.sources) {
       if (!existsSync(src.path)) throw new Error(`來源資料夾不存在（NAS 連不上？）：${src.path}`)
@@ -165,7 +168,6 @@ export async function runScan(cfg: Config, db: Dbs) {
         const hash = await fingerprint(db, j.vtt ?? j.file)
         // 音檔的網址版本另外帶音檔自己的大小與修改時間（見規劃第九之八節）
         const id = vid(hash)
-        seen.add(id)
         const prev = exists.get(id) as { path: string; meta: string } | undefined
         if (!prev || prev.path !== j.file || ((j.src.type === 'epub' || j.src.type === 'md') && JSON.parse(prev.meta).tocV !== 2)) {
           let row: VersionRow
@@ -174,11 +176,17 @@ export async function runScan(cfg: Config, db: Dbs) {
           else row = scanAudio(j.file, j.vtt!, j.src, id)
           upsert.run(row)
         }
+        seen.add(id)
         // 後繼規則：同一路徑指紋變了＝新版
         const old = oldByPath.get(j.file)
         if (old && old !== id) db.user.prepare('insert or replace into successors (old, new) values (?, ?)').run(old, id)
       } catch (e) {
+        // 掃描失敗只代表這次讀不到，不代表書被移除；壞檔的指紋也不能阻礙下次重試。
+        for (const r of db.catalog.prepare('select id from versions where path = ?').all(j.file) as { id: string }[]) seen.add(r.id)
+        db.catalog.prepare('delete from files where path = ?').run(j.vtt ?? j.file)
         console.warn('scan fail', j.file, (e as Error).message)
+      } finally {
+        if (j.src.type === 'epub') forget(j.file)
       }
       scanState.done++
     }

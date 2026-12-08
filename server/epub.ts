@@ -3,6 +3,7 @@ import { XMLParser } from 'fast-xml-parser'
 import { posix } from 'node:path'
 import { openSync, fstatSync, readSync, closeSync } from 'node:fs'
 import { Readable } from 'node:stream'
+import { setTimeout as delay } from 'node:timers/promises'
 
 // 讀 EPUB：只讀壓縮檔的目錄，要哪個檔才解哪個，不整本解壓。
 type Entry = yauzl.Entry
@@ -10,8 +11,37 @@ type ZipIndex = { zip: yauzl.ZipFile; entries: Map<string, Entry> }
 
 const CACHE_MAX = 32
 const cache = new Map<string, Promise<ZipIndex>>()
+const closing = new Set<Promise<void>>()
+let refreshing: Promise<void> | null = null
 
-function openIndex(file: string): Promise<ZipIndex> {
+// SMB 的延遲關檔與屬性快取各約一秒；只有所有把手都關閉後，NAS 上的覆寫才會對客戶端可見。
+const SMB_CACHE_SETTLE_MS = 3000
+
+function closeIndex(p: Promise<ZipIndex>): Promise<void> {
+  const closed = p.then(({ zip }) => new Promise<void>((resolve, reject) => {
+    zip.once('close', resolve)
+    zip.once('error', reject)
+    zip.close()
+  }), () => {})
+  closing.add(closed)
+  void closed.finally(() => closing.delete(closed)).catch(() => {})
+  return closed
+}
+
+export function prepareForScan(): Promise<void> {
+  if (refreshing) return refreshing
+  const indexes = [...cache.values()]
+  cache.clear()
+  // 閱讀請求也要等這段空窗，否則剛關掉的檔案又被打開，SMB 仍會保留舊內容。
+  refreshing = (async () => {
+    await Promise.all([...closing, ...indexes.map(closeIndex)])
+    await delay(SMB_CACHE_SETTLE_MS)
+  })().finally(() => { refreshing = null })
+  return refreshing
+}
+
+async function openIndex(file: string): Promise<ZipIndex> {
+  if (refreshing) await refreshing
   const hit = cache.get(file)
   if (hit) {
     cache.delete(file)
@@ -34,19 +64,22 @@ function openIndex(file: string): Promise<ZipIndex> {
         zip.readEntry()
       })
       zip.on('end', () => resolve({ zip, entries }))
-      zip.on('error', reject)
+      zip.on('error', (e: Error) => {
+        zip.close()
+        reject(e)
+      })
       zip.readEntry()
     }
     let tries = 0
     let trim = 0
     yauzl.open(file, { lazyEntries: true, autoClose: false }, onOpen)
   })
-  p.catch(() => cache.delete(file))
+  p.catch(() => { if (cache.get(file) === p) cache.delete(file) })
   cache.set(file, p)
   while (cache.size > CACHE_MAX) {
     const [k, v] = cache.entries().next().value!
     cache.delete(k)
-    v.then((z) => z.zip.close()).catch(() => {})
+    void closeIndex(v).catch(() => {})
   }
   return p
 }
@@ -78,7 +111,7 @@ function openTrimmed(file: string, trim: number, cb: (err: Error | null, zip?: y
 export function forget(file: string) {
   const p = cache.get(file)
   cache.delete(file)
-  p?.then((z) => z.zip.close()).catch(() => {})
+  if (p) void closeIndex(p).catch(() => {})
 }
 
 export async function readEntry(file: string, name: string): Promise<Buffer | null> {
