@@ -1,5 +1,29 @@
 # Changelog ／ 更新紀錄
 
+## 0.7.0 - 2026-12-08
+
+### Features ／ 功能
+- The shelf shows covers: a small cover on each row and on the "continue" cards, or switch to a cover grid with the button next to settings. Each device remembers its choice.
+  書櫃顯示封面：清單每一列和「繼續」卡片都有小封面，也可以用設定旁邊的按鈕切換成封面牆。每台裝置各自記住選擇。
+- Articles without a cover can show their source's logo: map an author or category to an image with `sourceCovers:` in `tandem.yaml`. Otherwise the cover falls back to the paired audiobook's.
+  沒有封面的文章可以顯示來源的標誌：在 `tandem.yaml` 的 `sourceCovers:` 把作者或分類對到一張圖。沒有自己封面時會先用配對有聲書的封面。
+
+### Fixes ／ 修正
+- Two-column view: the last page of a chapter is no longer shifted about 22 px to the right in Chromium browsers (it showed an extra column rule on the left and text touching the right edge). A chapter that ends on an odd column gets an empty column so the last page is a full spread.
+  雙欄：在 Chromium 核心的瀏覽器，章尾最後一頁不再往右偏約 22 點（左邊多露一條欄線、右欄字貼到卡片邊）。章尾欄數是單數時補一欄空白，最後一頁也是完整兩欄。
+- The image viewer says 整張看 (fit), 放大看 (zoomed in) or 縮小看 (zoomed out) instead of a percentage, which meant different things on phones and computers.
+  圖片檢視改寫「整張看」「放大看」「縮小看」，不再顯示百分比（手機和電腦上的 100% 意思不一樣）。
+- In paged layouts, the left and right thirds of the screen always turn the page, even over a chart; an image opens only when tapped in the middle.
+  翻頁模式下，螢幕左右三成一律是翻頁，壓在圖表上也一樣；只有點中間才會打開圖片。
+- Note editor: Esc closes it, Cmd/Ctrl+Enter saves, and the buttons are easier to tap.
+  備註框：按 Esc 關閉、Cmd／Ctrl 加 Enter 存檔，按鈕加大比較好按。
+- Table of contents: the current sub-section uses the same red marker as the current chapter and is scrolled into the middle of the list; rows are taller.
+  目錄：正在讀的小節改用跟章節一樣的紅色記號，打開時捲到清單中間；每一列加高。
+- Image viewer: the toolbar uses the cassette colours and sits at the bottom on phones; the backdrop hides the text behind it.
+  圖片檢視：工具列改成卡帶配色，手機上移到下方；背景加深，後面的內文不會透出來。
+- On phones, scroll view no longer slides sideways, and the note marker is easier to tap.
+  手機的捲動模式不會再左右滑動，「註」小按鈕也比較好按。
+
 ## 0.6.1 - 2026-12-07
 
 ### Fixes ／ 修正
