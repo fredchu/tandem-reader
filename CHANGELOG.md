@@ -1,5 +1,11 @@
 # Changelog ／ 更新紀錄
 
+## 0.9.1 - 2026-12-13
+
+### Fixes ／ 修正
+- 畫線 ("Highlight") and 寫備註 ("Add note") work when the browser clears the text selection while the button is being pressed, as Safari on Apple Vision Pro (look and pinch) and some iOS versions do. The selection that just disappeared is kept for a moment, so the toolbar stays and the button still gets it. If no selection can be found, a message now says so instead of nothing happening.
+  瀏覽器在按按鈕的過程中把選取清掉時（Apple Vision Pro 的 Safari「看＋捏」、部分 iOS 版本會這樣），「畫線」「寫備註」也能成功。剛消失的選取會先留一下，工具列不會跟著消失，按鈕拿得到它。真的抓不到選取時會跳提示，不再默默沒反應。
+
 ## 0.9.0 - 2026-12-12
 
 ### Features ／ 功能

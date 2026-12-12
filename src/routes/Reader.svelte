@@ -121,6 +121,15 @@
   let away = $state(false) // 正在唸的段落不在畫面上
   let pending = $state(-1) // 停著時點了某段，問要不要從這裡唸
   let sel = $state<{ start: number; end: number; quote: string } | null>(null)
+  // 選取剛消失時留住的那一份：Vision Pro（看＋捏）與部分 iOS 版本，按畫線按鈕的過程中瀏覽器就把選取清掉了，
+  // 先後順序不一定（可能比按下事件還早）。所以在選取消失當下就留住，工具列也靠它撐住，不然一清就消失、點擊落空
+  let held = $state<{ start: number; end: number; quote: string } | null>(null)
+  let heldCh = -1
+  let heldTimer = 0
+  function dropHeld() {
+    held = null
+    clearTimeout(heldTimer)
+  }
   let picked = $state<Mark | null>(null)
   let editing = $state<{ mark: Mark | null; draft: { start: number; end: number; quote: string } | null; text: string } | null>(null)
   let saving = $state(-1)
@@ -295,6 +304,9 @@
     loading = true
     curSub = -1
     anchor = -1 // 換章了，舊章的位置不能拿來對
+    // 舊章的選取位移對新章沒意義：先清掉，換章後的 selectionchange 才不會把它留成 held
+    sel = null
+    dropHeld()
     const ok = await book.show(n)
     loading = false
     if (!ok || !root?.isConnected) return
@@ -609,6 +621,7 @@
       selGoneAt = 0
       getSelection()?.removeAllRanges()
       sel = null
+      dropHeld()
       return
     }
     const hr = host.getBoundingClientRect()
@@ -652,16 +665,43 @@
   function onPressDown() {
     book?.stopAnim()
     hadSel = !!sel || getSelection()?.isCollapsed === false
+    // 按在內文上不是要按工具列（工具列在 main 外）
+    dropHeld()
   }
   function onSelChange() {
     const was = sel
     sel = book?.selectionMark() ?? null
-    if (sel) picked = null
-    else if (was) selGoneAt = Date.now()
+    if (sel) {
+      picked = null
+      dropHeld()
+    } else if (was) {
+      selGoneAt = Date.now()
+      // 寫備註時游標進輸入框也會清掉選取，那不是要按工具列
+      if (editing) return
+      held = was
+      heldCh = ch
+      clearTimeout(heldTimer)
+      // 1.5 秒內沒按到工具列就放掉（按下工具列會再延長）
+      heldTimer = window.setTimeout(() => (held = null), 1500)
+    }
+  }
+  function holdSel(e: PointerEvent | MouseEvent) {
+    if (sel) {
+      held = sel
+      heldCh = ch
+    }
+    if (!held) return
+    clearTimeout(heldTimer)
+    // 按著不放、滑走沒點到按鈕就放掉，免得工具列一直掛著
+    heldTimer = window.setTimeout(() => (held = null), 3000)
+    // 擋下按下的預設動作，網路上 iOS／iPadOS 常見的留住選取做法；click 照常觸發
+    if (e.type === 'mousedown') e.preventDefault()
   }
   async function addMark(withNote: boolean) {
-    if (!sel || !book) return
-    const draft = sel
+    if (!book) return
+    const draft = sel ?? (heldCh === ch ? held : null)
+    dropHeld()
+    if (!draft) return toast('沒抓到選取的文字，請再選一次')
     if (withNote) {
       editing = { mark: null, draft, text: '' }
       return
@@ -929,6 +969,7 @@
     addEventListener('pagehide', () => moved && save(true))
   })
   onDestroy(() => {
+    clearTimeout(heldTimer)
     sizeWatch.disconnect()
     document.removeEventListener('visibilitychange', onVis)
     document.removeEventListener('selectionchange', onSelChange)
@@ -1078,12 +1119,12 @@
     </div>
   {/if}
 
-  {#if pending >= 0 && !sel && !picked}
+  {#if pending >= 0 && !sel && !held && !picked}
     <div class="float">
       <button onclick={() => playCue(pending)}><Icon name="play" size={14} /> 從這段開始唸</button>
       <button onclick={() => (pending = -1)} aria-label="關閉"><Icon name="close" size={16} /></button>
     </div>
-  {:else if back && !sel && !picked}
+  {:else if back && !sel && !held && !picked}
     <div class="float">
       <button class="goback" onclick={goBack}><Icon name="undo" size={16} /> {backIsReturn ? '回到剛跳去的地方' : '回到剛才'}{back.label ? `：${back.label}` : ''}</button>
       <button onclick={() => (back = null)} aria-label="關閉"><Icon name="close" size={16} /></button>
@@ -1095,8 +1136,10 @@
     </div>
   {/if}
 
-  {#if sel && !editing}
-    <div class="float tool">
+  {#if (sel || held) && !editing}
+    <!-- 按下只負責延長留住的選取，不是互動元件 -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="float tool" onpointerdown={holdSel} onmousedown={holdSel}>
       <button onclick={() => addMark(false)}><Icon name="line" size={16} /> 畫線</button>
       <button onclick={() => addMark(true)}><Icon name="note" size={16} /> 寫備註</button>
     </div>
