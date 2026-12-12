@@ -20,7 +20,7 @@ type Prefs = {
   spacing: number | 'book' // 段落間距，em；book＝照書本
   indent: 'book' | 'on' | 'off'
   align: 'book' | 'justify' | 'start'
-  bookBg: boolean // 書最外層的 color-scheme 與底色；預設不套，照閱讀器主題
+  bookStyle: boolean // 原書樣式：書最外層的留白、底色、字級等與寫死的字級；預設不套，由 Tandem 控制
   layout: 'scroll' | 'pages' | 'columns' // pages＝單欄翻頁
   vertical: 'book' | 'on' | 'off'
   s2t: boolean
@@ -45,7 +45,7 @@ const defaults: Prefs = {
   spacing: 'book',
   indent: 'book',
   align: 'book',
-  bookBg: false,
+  bookStyle: false,
   layout: 'scroll',
   vertical: 'book',
   s2t: true,
@@ -58,11 +58,15 @@ const defaults: Prefs = {
 }
 function load(): Prefs {
   try {
-    const p = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    const p = { ...defaults, ...raw }
     // 舊版存的是三段文字，換成對應的數字
     if (typeof p.pad === 'string') p.pad = ({ narrow: 14, normal: 22, wide: 40 } as Record<string, number>)[p.pad] ?? 22
     if (p.spacing === 'tight') p.spacing = 0.25
     if (p.spacing === 'loose') p.spacing = 1.25
+    // 0.8.5 的「原書底色」併進「原書樣式」
+    if (typeof raw.bookBg === 'boolean' && !('bookStyle' in raw)) p.bookStyle = raw.bookBg
+    delete p.bookBg
     return p
   } catch {
     return { ...defaults }

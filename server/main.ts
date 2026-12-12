@@ -271,7 +271,7 @@ app.get('/api/item/:id', (c) => {
 // ---------- EPUB 內容 ----------
 const SCOPE = '.bk'
 // 改了 scopeCss 的輸出就加一，讓瀏覽器與離線快取換新樣式表（樣式表是永久快取）
-const CSS_REV = 2
+const CSS_REV = 4
 app.get('/api/doc/:id/:n', async (c) => {
   const v = getVer(c.req.param('id'))
   if (!v || v.kind !== 'epub') return c.json({ error: 'not found' }, 404)

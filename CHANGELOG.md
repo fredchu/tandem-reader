@@ -1,5 +1,13 @@
 # Changelog ／ 更新紀錄
 
+## 0.9.0 - 2026-12-12
+
+### Features ／ 功能
+- Tandem now controls the page by default. On a book's outermost element (`html`, `body`, `:root`) only writing direction, font family, alignment, indent, line and page breaking, and CSS variables are applied; its margins, padding, width, background, text colour, font size, line height and `color-scheme` are not. Inside the book, font sizes and line heights fixed in absolute units (`px`, `pt` and so on) are not applied either, so the font-size setting reaches every paragraph. Everything else in the book's stylesheet (pictures, tables, quotes, poem indents) is kept.
+  Tandem 預設接管版面。書最外層（`html`、`body`、`:root`）只套直排方向、字型、對齊、縮排、斷行與換頁、CSS 變數；整頁留白、寬度、底色、文字色、字級、行高與 `color-scheme` 不套。書裡面用固定單位（`px`、`pt` 等）寫死的字級和行高也不套，調字級時每一段都會跟著變。書的其他樣式（圖片、表格、引文、詩的縮排）照舊。
+- The view panel's 原書底色 ("Book background") option becomes 原書樣式 ("Book style"): Tandem (default) or 照書本 ("As the book"), which applies all of the above exactly as the book wrote them. A previous 照書本 choice for the background carries over.
+  外觀設定的「原書底色」改成「原書樣式」：Tandem（預設）或「照書本」；照書本會把上面這些全部照書本原樣套回。之前選過「原書底色：照書本」的會沿用。
+
 ## 0.8.5 - 2026-12-12
 
 ### Fixes ／ 修正

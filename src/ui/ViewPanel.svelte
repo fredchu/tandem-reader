@@ -167,10 +167,10 @@
     </div>
   </div>
   <div class="opt">
-    <span>原書底色<small>書自己設的深淺色與整頁底色，關掉就照閱讀器主題</small></span>
+    <span>原書樣式<small>書自己設的整頁留白、底色、文字色、字級、行高。選 Tandem 就照上面的設定</small></span>
     <div class="seg">
-      <button class:on={prefs.bookBg} onclick={() => set('bookBg', true, false)}>照書本</button>
-      <button class:on={!prefs.bookBg} onclick={() => set('bookBg', false, false)}>關掉</button>
+      <button class:on={!prefs.bookStyle} onclick={() => set('bookStyle', false)}>Tandem</button>
+      <button class:on={prefs.bookStyle} onclick={() => set('bookStyle', true)}>照書本</button>
     </div>
   </div>
 </div>

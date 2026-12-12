@@ -371,8 +371,14 @@ export function anchorId(docHref: string, id: string) {
   return 'a-' + Buffer.from(docHref).toString('base64url').slice(-10) + '-' + id.replace(/[^\p{L}\p{N}_-]/gu, '_')
 }
 
-export const BOOK_BG_GATE = "[data-bookbg='on']"
-const BOOK_BG_PROP = /^\s*(color-scheme|background(-color|-image)?)\s*:/i
+// 「原書樣式」開關：書裡會跟閱讀器設定打架的宣告拆出來，只在 [data-bookstyle='on'] 時生效。
+// :where() 讓特異度跟原本一樣，打開時書的層疊順序不變
+export const BOOK_STYLE_GATE = ":where([data-bookstyle='on'])"
+// 最外層（html／body／:root）只留這些：Tandem 有「照書本」選項的（字型、對齊、縮排）、排版必需的（直排、方向、斷字、翻頁孤行），
+// 以及 CSS 變數（本身不改外觀，裡層規則會引用，例如沉浸式翻譯對照書）
+const ROOT_KEEP = /^\s*(writing-mode|direction|text-orientation|unicode-bidi|text-combine-upright|font-family|text-align|text-align-last|text-indent|hyphens|word-break|line-break|font-variant-east-asian|orphans|widows|--[\w-]+|-(webkit|epub)-[a-z-]+)\s*:/i
+// 裡層元素用固定單位寫死的字級、行高：會讓 Tandem 的字級設定失效
+const FIXED_SIZE = /^\s*((font-size|line-height)\s*:\s*[\d.]+\s*(px|pt|pc|cm|mm|in)\b|font\s*:[^;]*\b[\d.]+\s*(px|pt|pc|cm|mm|in)\b)/i
 // 用分號切宣告，但括號裡的分號（例如 data: 網址）不切
 function splitDecls(body: string) {
   const out: string[] = []
@@ -439,22 +445,21 @@ export function scopeCss(css: string, scope: string, urlOf: (p: string) => strin
         if (/^(html|body|:root)\b/i.test(s)) roots.push(s.replace(/^(html\s*body|html|body|:root)/i, scope))
         else others.push(`${scope} ${s}`)
       }
-      const sel = [...roots, ...others].join(',')
       // 書常用固定寬高、絕對定位排版面，閱讀器自己管版面，拿掉會撐破欄寬的屬性
       const body = inner.replace(/(^|;)\s*(position\s*:\s*(fixed|absolute)|width\s*:\s*\d{3,}px|height\s*:\s*100v?h?)[^;]*/gi, '$1')
-      if (!roots.length) {
-        out += `${sel}{${body}}`
-      } else {
-        // 最外層的深淺色與底色會蓋過閱讀器主題（例如 pandoc 3.11 起的 light-dark 深灰底）：
-        // 拆出來，只有設定「保留原書底色」時才生效
-        const keep: string[] = []
-        const bg: string[] = []
-        for (const d of splitDecls(body)) (BOOK_BG_PROP.test(d) ? bg : keep).push(d)
-        out += `${sel}{${keep.join(';')}}`
-        if (bg.length) {
-          out += `${roots.map((r) => `${BOOK_BG_GATE} ${r}`).join(',')}{${bg.join(';')}}`
-          if (others.length) out += `${others.join(',')}{${bg.join(';')}}`
+      const decls = splitDecls(body)
+      const gated = (d: string, root: boolean) => FIXED_SIZE.test(d) || (root && !ROOT_KEEP.test(d))
+      // 最外層和裡層要拆的宣告不同，分兩組輸出（同一條規則同時有兩種選擇器時）
+      for (const [sels, root] of [[roots, true], [others, false]] as const) {
+        if (!sels.length) continue
+        const keep = decls.filter((d) => !gated(d, root))
+        const gate = decls.filter((d) => gated(d, root))
+        if (!gate.length) {
+          out += `${sels.join(',')}{${body}}`
+          continue
         }
+        if (keep.length) out += `${sels.join(',')}{${keep.join(';')}}`
+        out += `${sels.map((x) => `${BOOK_STYLE_GATE} ${x}`).join(',')}{${gate.join(';')}}`
       }
     }
     i = close + 1
