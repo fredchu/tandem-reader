@@ -270,6 +270,8 @@ app.get('/api/item/:id', (c) => {
 
 // ---------- EPUB 內容 ----------
 const SCOPE = '.bk'
+// 改了 scopeCss 的輸出就加一，讓瀏覽器與離線快取換新樣式表（樣式表是永久快取）
+const CSS_REV = 2
 app.get('/api/doc/:id/:n', async (c) => {
   const v = getVer(c.req.param('id'))
   if (!v || v.kind !== 'epub') return c.json({ error: 'not found' }, 404)
@@ -285,7 +287,7 @@ app.get('/api/doc/:id/:n', async (c) => {
   })
   const inline = doc.inline.map((css) => scopeCss(css, SCOPE, (u) => `/api/file/${v.id}/${encodePath(posix.join(posix.dirname(ch.href), u))}`)).join('\n')
   c.header('Cache-Control', 'public, max-age=86400')
-  return c.json({ html: doc.html, styles: doc.styles.map((s) => `/api/css/${v.id}/${encodePath(s)}`), inline, bodyClass: doc.bodyClass })
+  return c.json({ html: doc.html, styles: doc.styles.map((s) => `/api/css/${v.id}/${encodePath(s)}?r=${CSS_REV}`), inline, bodyClass: doc.bodyClass })
 })
 const encodePath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
 const safeDecode = (p: string) => { try { return decodeURIComponent(p) } catch { return null } }

@@ -998,6 +998,7 @@
   data-spacing={prefs.spacing === 'book' ? 'book' : 'set'}
   data-indent={prefs.indent}
   data-align={prefs.align}
+  data-bookbg={prefs.bookBg ? 'on' : 'off'}
   data-vertical={prefs.vertical}
 >
   <header class="spine">

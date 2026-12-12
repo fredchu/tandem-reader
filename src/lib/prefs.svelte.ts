@@ -20,6 +20,7 @@ type Prefs = {
   spacing: number | 'book' // 段落間距，em；book＝照書本
   indent: 'book' | 'on' | 'off'
   align: 'book' | 'justify' | 'start'
+  bookBg: boolean // 書最外層的 color-scheme 與底色；預設不套，照閱讀器主題
   layout: 'scroll' | 'pages' | 'columns' // pages＝單欄翻頁
   vertical: 'book' | 'on' | 'off'
   s2t: boolean
@@ -44,6 +45,7 @@ const defaults: Prefs = {
   spacing: 'book',
   indent: 'book',
   align: 'book',
+  bookBg: false,
   layout: 'scroll',
   vertical: 'book',
   s2t: true,

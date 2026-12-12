@@ -1,5 +1,15 @@
 # Changelog ／ 更新紀錄
 
+## 0.8.5 - 2026-12-12
+
+### Fixes ／ 修正
+- A book's own outermost `color-scheme` and page background (on `html`, `body` or `:root`) no longer override the reader theme. Books made with pandoc 3.11 or later carry `color-scheme: light dark` and a `light-dark()` dark-grey background, which painted a grey block behind the text whenever the phone was in dark mode, whatever theme Tandem used. Backgrounds of inner elements are kept.
+  書最外層（`html`、`body`、`:root`）自己設的 `color-scheme` 和整頁底色，不再蓋過閱讀器主題。pandoc 3.11 以後做的書帶 `color-scheme: light dark` 和 `light-dark()` 深灰底，手機一進深色模式，內文後面就多一塊灰底，跟 Tandem 選哪個主題無關。內層元素的底色照舊保留。
+
+### Features ／ 功能
+- New 原書底色 ("Book background") option in the view panel: 照書本 ("As the book") applies the book's outermost `color-scheme` and background again; 關掉 ("Off", the default) follows the reader theme.
+  外觀設定新增「原書底色」：選「照書本」會套回書最外層的 `color-scheme` 與底色；「關掉」（預設）照閱讀器主題。
+
 ## 0.8.4 - 2026-12-08
 
 ### Features ／ 功能

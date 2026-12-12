@@ -166,6 +166,13 @@
       <button class:on={prefs.align === 'start'} onclick={() => set('align', 'start')}>靠左</button>
     </div>
   </div>
+  <div class="opt">
+    <span>原書底色<small>書自己設的深淺色與整頁底色，關掉就照閱讀器主題</small></span>
+    <div class="seg">
+      <button class:on={prefs.bookBg} onclick={() => set('bookBg', true, false)}>照書本</button>
+      <button class:on={!prefs.bookBg} onclick={() => set('bookBg', false, false)}>關掉</button>
+    </div>
+  </div>
 </div>
 
 <style>

@@ -371,6 +371,26 @@ export function anchorId(docHref: string, id: string) {
   return 'a-' + Buffer.from(docHref).toString('base64url').slice(-10) + '-' + id.replace(/[^\p{L}\p{N}_-]/gu, '_')
 }
 
+export const BOOK_BG_GATE = "[data-bookbg='on']"
+const BOOK_BG_PROP = /^\s*(color-scheme|background(-color|-image)?)\s*:/i
+// 用分號切宣告，但括號裡的分號（例如 data: 網址）不切
+function splitDecls(body: string) {
+  const out: string[] = []
+  let depth = 0
+  let start = 0
+  for (let j = 0; j < body.length; j++) {
+    const ch = body[j]
+    if (ch === '(') depth++
+    else if (ch === ')') depth = Math.max(0, depth - 1)
+    else if (ch === ';' && depth === 0) {
+      out.push(body.slice(start, j))
+      start = j + 1
+    }
+  }
+  out.push(body.slice(start))
+  return out.filter((d) => d.trim())
+}
+
 // 書的樣式只管書：每個選擇器前面加範圍，html／body 換成範圍本身；@import 拿掉（由呼叫端展開）
 export function scopeCss(css: string, scope: string, urlOf: (p: string) => string): string {
   css = css.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -411,19 +431,31 @@ export function scopeCss(css: string, scope: string, urlOf: (p: string) => strin
     } else if (head.startsWith('@')) {
       // 其他 @ 規則不碰
     } else if (head) {
-      const sel = head
-        .split(',')
-        .map((s) => {
-          s = s.trim()
-          if (!s) return ''
-          if (/^(html|body|:root)\b/i.test(s)) return s.replace(/^(html\s*body|html|body|:root)/i, scope)
-          return `${scope} ${s}`
-        })
-        .filter(Boolean)
-        .join(',')
+      const roots: string[] = []
+      const others: string[] = []
+      for (let s of head.split(',')) {
+        s = s.trim()
+        if (!s) continue
+        if (/^(html|body|:root)\b/i.test(s)) roots.push(s.replace(/^(html\s*body|html|body|:root)/i, scope))
+        else others.push(`${scope} ${s}`)
+      }
+      const sel = [...roots, ...others].join(',')
       // 書常用固定寬高、絕對定位排版面，閱讀器自己管版面，拿掉會撐破欄寬的屬性
       const body = inner.replace(/(^|;)\s*(position\s*:\s*(fixed|absolute)|width\s*:\s*\d{3,}px|height\s*:\s*100v?h?)[^;]*/gi, '$1')
-      out += `${sel}{${body}}`
+      if (!roots.length) {
+        out += `${sel}{${body}}`
+      } else {
+        // 最外層的深淺色與底色會蓋過閱讀器主題（例如 pandoc 3.11 起的 light-dark 深灰底）：
+        // 拆出來，只有設定「保留原書底色」時才生效
+        const keep: string[] = []
+        const bg: string[] = []
+        for (const d of splitDecls(body)) (BOOK_BG_PROP.test(d) ? bg : keep).push(d)
+        out += `${sel}{${keep.join(';')}}`
+        if (bg.length) {
+          out += `${roots.map((r) => `${BOOK_BG_GATE} ${r}`).join(',')}{${bg.join(';')}}`
+          if (others.length) out += `${others.join(',')}{${bg.join(';')}}`
+        }
+      }
     }
     i = close + 1
   }
