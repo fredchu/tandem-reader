@@ -7,3 +7,7 @@ scratch
 .impeccable
 *.db
 .env
+# 部署設定、帳密與資料庫都不進映像（MSI 上 deploy/data 的 catalog.db-wal 曾把打包塞爆磁碟）
+deploy
+**/*.db
+**/*.db-*
