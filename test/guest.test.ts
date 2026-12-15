@@ -12,7 +12,10 @@ import { Converter } from 'opencc-js'
 import { htmlMarkIndex } from '../server/marks.ts'
 import { indexWords } from '../shared/mark-index.ts'
 import { guestArticle } from '../server/share-page.ts'
-import { GUEST_CSP, ROBOTS, describe, firstImage, guestItem, guestMarks, guestPage } from '../server/guest.ts'
+import { GUEST_CSP, ROBOTS, describe, firstImage, guestItem, guestMarks as marksOf, guestPage, mdChapter } from '../server/guest.ts'
+
+// 文章只有一章：第 0 章
+const guestMarks = (rows: Parameters<typeof marksOf>[0], a: ReturnType<typeof guestArticle>, o: Parameters<typeof marksOf>[2]) => marksOf(rows, new Map([[0, mdChapter(a, o.convert)]]), o)
 
 const convert = Converter({ from: 'cn', to: 'twp' })
 const code = 'G'.repeat(22)
@@ -68,10 +71,10 @@ test('guest marks drop what must not leave', () => {
     stored({ start: 6, end: 8, quote: '找不到的字', note: 'y' }),
   ]
   const on = guestMarks(rows, a, { marks: true, notes: true, convert: null })
-  assert.deepEqual(on, [{ ch: 0, start: 0, end: 2, note: '祕密' }, { ch: 0, start: 2, end: 4 }])
+  assert.deepEqual(on, [{ ch: 0, start: 0, end: 2, quote: '甲乙', note: '祕密' }, { ch: 0, start: 2, end: 4, quote: '丙丁' }])
   const noNotes = guestMarks(rows, a, { marks: true, notes: false, convert: null })
-  assert.deepEqual(noNotes, [{ ch: 0, start: 0, end: 2 }, { ch: 0, start: 2, end: 4 }])
-  for (const m of noNotes) assert.deepEqual(Object.keys(m).sort(), ['ch', 'end', 'start'])
+  assert.deepEqual(noNotes, [{ ch: 0, start: 0, end: 2, quote: '甲乙' }, { ch: 0, start: 2, end: 4, quote: '丙丁' }])
+  for (const m of noNotes) assert.deepEqual(Object.keys(m).sort(), ['ch', 'end', 'quote', 'start'])
   assert.deepEqual(guestMarks(rows, a, { marks: false, notes: true, convert: null }), [])
 })
 
@@ -379,7 +382,9 @@ test('guest routes', async (t) => {
     assert.deepEqual(marks.map((m: any) => T1.slice(m.start, m.end)).sort(), [indexWords('後面這一句要劃線。'), indexWords('這是第一段')].sort())
     assert.deepEqual(marks.map((m: any) => m.note).filter(Boolean), ['公開備註'])
     const text = JSON.stringify(marks)
-    for (const bad of ['刪掉的備註', '別人的備註', 'quote', '"id"', 'origin', 'user']) assert.ok(!text.includes(bad), bad)
+    for (const bad of ['刪掉的備註', '別人的備註', '"id"', 'origin', 'user']) assert.ok(!text.includes(bad), bad)
+    // 引文是從分享出去的文字切的：從第一個到最後一個算數的字（句尾標點不算在劃線範圍裡）
+    assert.deepEqual(marks.map((m: any) => m.quote).sort(), ['後面這一句要劃線', '這是第一段'].sort())
   })
 
   await t.test('share toggles decide what marks carry', async () => {

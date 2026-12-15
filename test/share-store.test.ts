@@ -40,7 +40,7 @@ test('updates options without changing the code; only the owner can revoke it', 
 
 test('rejects non-articles and missing versions', t => {
   const db = setup(t)
-  for (const [id, code] of [['ep1', 'not-md'], ['missing', 'not-found']]) {
+  for (const [id, code] of [['missing', 'not-found']]) {
     assert.throws(() => putShare(db, 'me', id, options), e => e instanceof ShareError && e.code === code)
   }
 })

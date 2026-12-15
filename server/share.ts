@@ -7,8 +7,8 @@ export type Share = {
 }
 
 export class ShareError extends Error {
-  code: 'not-found' | 'not-md'
-  constructor(code: 'not-found' | 'not-md') {
+  code: 'not-found' | 'not-text'
+  constructor(code: 'not-found' | 'not-text') {
     super(code)
     this.code = code
   }
@@ -50,7 +50,8 @@ export function putShare(db: Dbs, user: string, item: string, o: { marks: boolea
     if (!latest) throw new ShareError('not-found')
     const version = db.catalog.prepare('select kind from versions where id = ?').get(latest) as { kind: string } | undefined
     if (!version) throw new ShareError('not-found')
-    if (version.kind !== 'md') throw new ShareError('not-md')
+    // 有文字的才能分享（文章、電子書）；純音檔沒有字可給
+    if (version.kind !== 'md' && version.kind !== 'epub') throw new ShareError('not-text')
 
     const existing = shareFor(db, user, latest)
     const { marks, notes, s2t } = o

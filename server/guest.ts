@@ -1,7 +1,7 @@
 // 訪客閱讀器：分享網址打開的是並讀本身。這裡只放純函式，路由在 main.ts。
 // 只讀不寫：不准用 itemDetail（它會帶私人欄位，還會在讀取時配書庫編號）
 import { parseHtmlTree, type Node } from './marks.ts'
-import { indexWords } from '../shared/mark-index.ts'
+import { indexTree, indexWords } from '../shared/mark-index.ts'
 import { s2t, type guestArticle } from './share-page.ts'
 
 export const GUEST_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -13,27 +13,81 @@ export const ROBOTS = [...PREVIEW_BOTS.flatMap((b) => [`User-agent: ${b}`, 'Allo
 type Convert = ((s: string) => string) | null
 const esc = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
-export function guestItem(v: { title: string; author: string; lang: string; meta: string }, s: { marks: boolean; notes: boolean; s2t: boolean }) {
+export function guestItem(v: { kind?: string; title: string; author: string; lang: string; meta: string }, s: { marks: boolean; notes: boolean; s2t: boolean }) {
   const m = JSON.parse(v.meta)
   const c = (t: string) => s.s2t ? s2t(t) : t
   const title = c(v.title)
-  const subs = Array.isArray(m.subs) && m.subs.length ? { subs: m.subs.map((x: { title: string; id: string }) => ({ title: c(String(x.title)), id: String(x.id) })) } : {}
+  const subsOf = (list: unknown) => Array.isArray(list) && list.length ? { subs: list.map((x: { title: string; id: string }) => ({ title: c(String(x.title)), id: String(x.id) })) } : {}
+  const epub = v.kind === 'epub'
+  // 電子書照書目的章節（只給標題、字數、小節），不給書內檔名
+  const chapters = epub
+    ? (Array.isArray(m.chapters) ? m.chapters : []).map((x: any) => ({ title: c(String(x.title ?? '')), chars: Number(x.chars) || 0, ...subsOf(x.subs) }))
+    : [{ title, chars: 0, ...subsOf(m.subs) }]
+  const kind = epub ? 'epub' as const : 'md' as const
   return {
-    kind: 'md' as const, realKind: 'md' as const, title, author: c(v.author ?? ''), lang: v.lang,
+    kind, realKind: kind, title, author: c(v.author ?? ''), lang: v.lang,
     bilingual: !!m.bilingual, imageBook: !!m.imageBook, simplified: !!m.simplified,
-    chapters: [{ title, chars: 0, ...subs }],
+    chapters,
     audio: null, cover: null, progress: null,
     settings: { s2t: s.s2t }, share: { marks: s.marks, notes: s.marks && s.notes },
   }
 }
 
+// 一章分享出去的文字：T 是前端數字的方式，at 把核對用的位置換成這份 HTML 的位置，quote 從這份 HTML 切出看得到的字
+export type GuestChapter = { T: string; at: (start: number, end: number) => [number, number] | null; quote: (start: number, end: number) => string }
+
+// 跟 indexTree 用同一套略過規則走一次，記下看得到的文字節點，才能把字數位置換回原文（含標點）
+function textQuoter(html: string, convert: Convert) {
+  const root = parseHtmlTree(html)
+  const text = (n: Node) => convert ? convert(n.text) : n.text
+  const ix = indexTree(root, { children: (n) => n.children, tag: (n) => n.tag, attr: (n, k) => n.attrs[k] ?? null, text })
+  const all: Node[] = []
+  const hasAnchor = (n: Node): boolean => n.children.some((c) => c.tag === 'a' || hasAnchor(c))
+  const walk = (n: Node) => {
+    if (n.tag === 'script' || n.tag === 'style' || n.tag === 'template' || n.attrs['data-ui'] !== undefined) return
+    if (n.tag === 'a' && (n.attrs.role === 'doc-noteref' || /noteref/.test(n.attrs['epub:type'] ?? ''))) return
+    if (n.tag === 'sup' && hasAnchor(n)) return
+    if (n.tag === '#text') all.push(n)
+    else n.children.forEach(walk)
+  }
+  walk(root)
+  const order = new Map(all.map((n, i) => [n, i]))
+  const quote = (start: number, end: number) => {
+    if (!(start >= 0 && start < end && end <= ix.T.length)) return ''
+    const a = order.get(ix.nodes[ix.ni[start]]), b = order.get(ix.nodes[ix.ni[end - 1]])
+    if (a === undefined || b === undefined) return ''
+    const oa = ix.off[start], last = text(all[b]), ob = ix.off[end - 1] + ((last.codePointAt(ix.off[end - 1]) ?? 0) > 0xffff ? 2 : 1)
+    let s = ''
+    for (let i = a; i <= b; i++) {
+      const t = text(all[i])
+      s += t.slice(i === a ? oa : 0, i === b ? ob : t.length)
+    }
+    return s.replace(/\s+/g, ' ').trim().slice(0, 2000)
+  }
+  return { T: ix.T, quote }
+}
+
+export function mdChapter(a: ReturnType<typeof guestArticle>, convert: Convert): GuestChapter {
+  let q: ReturnType<typeof textQuoter> | null = null
+  return { T: a.T, at: a.at, quote: (s, e) => { try { q ??= textQuoter(a.html, convert); return q.quote(s, e) } catch { return '' } } }
+}
+
+// epub 訪客版只改網址不改字，位置不用換算
+export function epubChapter(html: string, convert: Convert): GuestChapter {
+  const q = textQuoter(html, convert)
+  return { T: q.T, at: (s, e) => (Number.isInteger(s) && Number.isInteger(e) && s >= 0 && s < e && e <= q.T.length ? [s, e] : null), quote: q.quote }
+}
+
 type Stored = { ch: number; start: number; end: number; quote: string; note: string | null; unresolved: boolean }
-// 資料庫位置是劃線當下的簡轉繁設定數的，分享的設定可能不同：先用引文核對，不對就用引文重找唯一一處，找不到不送
-export function guestMarks(rows: Stored[], a: ReturnType<typeof guestArticle>, o: { marks: boolean; notes: boolean; convert: Convert }) {
+// 資料庫位置是劃線當下的簡轉繁設定數的，分享的設定可能不同：先用引文核對，不對就用引文在同一章重找唯一一處，找不到不送。
+// 引文從分享出去的那份文字切，不送資料庫存的原引文
+export function guestMarks(rows: Stored[], chapters: Map<number, GuestChapter>, o: { marks: boolean; notes: boolean; convert: Convert }) {
   if (!o.marks) return []
-  const out: { ch: number; start: number; end: number; note?: string }[] = []
+  const out: { ch: number; start: number; end: number; quote: string; note?: string }[] = []
   for (const r of rows) {
-    if (r.unresolved || r.ch !== 0) continue
+    if (r.unresolved) continue
+    const a = chapters.get(r.ch)
+    if (!a) continue
     const q = indexWords(o.convert ? o.convert(r.quote) : r.quote)
     if (!q) continue
     // 引文存到 2000 字就截斷：只能比開頭
@@ -48,9 +102,106 @@ export function guestMarks(rows: Stored[], a: ReturnType<typeof guestArticle>, o
     }
     const at = a.at(start, end)
     if (!at) continue
-    out.push({ ch: 0, start: at[0], end: at[1], ...(o.notes && r.note ? { note: r.note } : {}) })
+    const quote = a.quote(at[0], at[1])
+    if (!quote) continue
+    out.push({ ch: r.ch, start: at[0], end: at[1], quote, ...(o.notes && r.note ? { note: r.note } : {}) })
   }
-  return out.sort((x, y) => x.start - y.start || x.end - y.end)
+  return out.sort((x, y) => x.ch - y.ch || x.start - y.start || x.end - y.end)
+}
+
+// ---------- 訪客 epub：書內網址只准留在這個分享底下 ----------
+// 書裡的路徑（壓縮檔內）：正規化後跳出書根、絕對路徑、帶協定的一律不給網址
+export const safeBookPath = (p: string) => !(p.startsWith('..') || p.startsWith('/') || p.includes('://') || p.includes('\\') || p === '.' || p === '')
+
+const decodeEntities = (v: string) => v
+  .replace(/&#x([0-9a-f]+);?/gi, (_m, h) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);?/g, (_m, d) => String.fromCodePoint(Number(d)))
+  .replace(/&(amp|quot|apos|lt|gt|colon|sol|period|tab|newline);/gi, (_m, n: string) => ({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', colon: ':', sol: '/', period: '.', tab: '\t', newline: '\n' } as Record<string, string>)[n.toLowerCase()])
+// 會讓瀏覽器去抓東西、又不在白名單的屬性：整個拿掉
+const FETCH_ATTR = /^(srcset|imagesrcset|background|lowsrc|dynsrc|longdesc|ping|data|codebase|archive|manifest|action|formaction|icon|values|from|to|by)$/i
+const OPEN_TAG = /<[a-z][^\s/>]*(?:"[^"]*"|'[^']*'|[^'">])*>/gi
+// sanitizeDoc 只改雙引號的網址：訪客版再整份過一次，單引號、沒引號、實體編碼、srcset、style 裡的 url 都擋
+export function guestBookHtml(html: string, code: string) {
+  const mine = `/s/${code}/`
+  const inShare = (v: string) => v.startsWith(mine) && !/\.\.|%2e|\\/i.test(v)
+  const out = html
+    .replace(/<style[\s\S]*?<\/style\s*>/gi, '')
+    .replace(/<\/?(link|animate|animatemotion|animatetransform|set|frame|frameset)\b[^>]*>/gi, '')
+  return out.replace(OPEN_TAG, (tag) => {
+    const m = tag.match(/^<([a-z][^\s/>]*)([\s\S]*?)(\/?)>$/i)
+    if (!m) return tag
+    const name = m[1].toLowerCase()
+    const attrs: string[] = []
+    let external = false
+    for (const a of m[2].matchAll(/([^\s"'<>\/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) {
+      const key = a[1].toLowerCase()
+      const raw = a[2] === undefined ? undefined : a[2].replace(/^["']|["']$/g, '')
+      if (FETCH_ATTR.test(key) || /^on/.test(key)) continue
+      if (raw === undefined) { attrs.push(a[1]); continue }
+      const v = decodeEntities(raw).replace(/[\t\n\r]/g, '').trim()
+      if (key === 'style' && /url\s*\(|image-set|\\|@import|expression/i.test(v)) continue
+      if (key === 'href' || key === 'xlink:href') {
+        if (v.startsWith('#') && /^#[\p{L}\p{N}_-]*$/u.test(v)) attrs.push(`${a[1]}="${v}"`)
+        else if (inShare(v)) attrs.push(`${a[1]}="${v}"`)
+        else if (name === 'a' && /^(https?:\/\/|mailto:)[^\s"<>]*$/i.test(v)) { attrs.push(`${a[1]}="${v.replace(/&/g, '&amp;')}"`); external = /^https?:/i.test(v) }
+        else if (name === 'a') attrs.push(`${a[1]}="#"`)
+        continue
+      }
+      if (key === 'src' || key === 'poster') {
+        if (inShare(v)) attrs.push(`${a[1]}="${v}"`)
+        continue
+      }
+      if (key === 'target' || key === 'rel') continue
+      attrs.push(`${a[1]}="${raw.replace(/"/g, '&quot;')}"`)
+    }
+    if (external) attrs.push('target="_blank"', 'rel="noreferrer noopener"')
+    return `<${m[1]}${attrs.map((x) => ' ' + x).join('')}${m[3] ? ' /' : ''}>`
+  })
+}
+
+// CSS：跳脫成英文字母的先還原（\75 rl( 也是 url(），image-set 與 @import 直接作廢，url() 不在這個分享底下的清空
+export function guardCss(css: string, code: string) {
+  const mine = `/s/${code}/file/`
+  let s = css
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (m, h) => { const c = parseInt(h, 16); return (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || c === 0x28 || c === 0x2d ? String.fromCharCode(c) : m })
+    .replace(/\\([a-z(-])/gi, '$1')
+    .replace(/(-webkit-)?image-set\s*\([^)]*\)/gi, 'none')
+    .replace(/(-webkit-)?image-set\s*\(/gi, 'x-dropped(')
+    .replace(/@import[^;]*;?/gi, '')
+  let out = ''
+  for (;;) {
+    const k = s.search(/url\s*\(/i)
+    if (k < 0) { out += s; break }
+    out += s.slice(0, k)
+    let i = s.indexOf('(', k) + 1
+    while (/\s/.test(s[i] ?? '')) i++
+    let v = '', j: number
+    const q = s[i]
+    if (q === '"' || q === "'") {
+      j = i + 1
+      while (j < s.length && s[j] !== q) j += s[j] === '\\' ? 2 : 1
+      v = s.slice(i + 1, j)
+      j = s.indexOf(')', j)
+    } else {
+      j = s.indexOf(')', i)
+      v = s.slice(i, j < 0 ? s.length : j).trim()
+    }
+    const ok = v.startsWith(mine) && !/\.\.|%2e|\\|["'\s]/i.test(v)
+    out += ok ? `url("${v}")` : 'url("")'
+    if (j < 0) break
+    s = s.slice(j + 1)
+  }
+  return out
+}
+
+// 預覽描述挑哪一章：第一個夠長的（跳過封面、目錄、版權頁）；都不夠長就挑最長的；全書沒字（圖片書）就不挑
+const PREVIEW_CHARS = 200
+export function previewChapter(chapters: { chars: number }[]): number | null {
+  const first = chapters.findIndex((c) => c.chars >= PREVIEW_CHARS)
+  if (first >= 0) return first
+  let best: number | null = null
+  chapters.forEach((c, i) => { if (c.chars > 0 && (best === null || c.chars > chapters[best].chars)) best = i })
+  return best
 }
 
 const BLOCK = new Set(['p', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'td', 'th', 'pre', 'dd', 'dt', 'figcaption', 'section', 'article', 'tr', 'ul', 'ol', 'table'])
@@ -60,7 +211,7 @@ const LINKY = /https?:\/\/|www\.|[\w.+-]+@[\w-]+(\.[\w-]+)+/i
 const squash = (s: string) => s.replace(/\s/g, '')
 
 // 預覽描述：會被各家軟體永久存起來，取字比內文嚴。輸入是已消毒的訪客 HTML
-export function describe(html: string, o: { title: string; domains: string[]; convert: Convert }) {
+export function describe(html: string, o: { title: string; domains: string[]; convert: Convert; headings?: boolean }) {
   let root: Node
   try { root = parseHtmlTree(html) } catch { return '' }
   const blocks: { tag: string; text: string; firstBreak: number }[] = []
@@ -85,7 +236,8 @@ export function describe(html: string, o: { title: string; domains: string[]; co
   const normalize = (s: string) => s.replace(/\s+/g, ' ').trim()
   for (const b of blocks) {
     let text = normalize(b.text)
-    if (/^h[1-6]$/.test(b.tag) && squash(o.convert ? o.convert(text) : text) === title) continue
+    // headings: false＝電子書：章節開頭的標題一律跳過
+    if (/^h[1-6]$/.test(b.tag) && (o.headings === false || squash(o.convert ? o.convert(text) : text) === title)) continue
     const lower = text.toLowerCase()
     if (NEWSLETTER.test(text) || domains.some((d) => lower.includes(d))) continue
     // 稱呼可能獨立成段，也可能只用第一個 br 隔開正文。

@@ -16,7 +16,7 @@ import { readMd, renderMd, imgFile, imageMap } from './md.ts'
 import { parseVtt } from '../shared/text.ts'
 import { deleteShare, latestItem, listShares, putShare, shareByCode, ShareError, shareFor, type Share } from './share.ts'
 import { guestArticle, notFoundPage, s2t, shareImages } from './share-page.ts'
-import { GUEST_CSP, ROBOTS, describe, firstImage, guestItem, guestMarks, guestPage } from './guest.ts'
+import { GUEST_CSP, ROBOTS, describe, epubChapter, firstImage, guardCss, guestBookHtml, guestItem, guestMarks, guestPage, mdChapter, previewChapter, safeBookPath, type GuestChapter } from './guest.ts'
 
 const cfg = loadConfig()
 const db = openDbs(cfg.dataDir)
@@ -585,7 +585,7 @@ app.put('/api/share/:id', async (c) => {
   try {
     return c.json(shareView(putShare(db, c.get('user'), c.req.param('id'), { marks: Boolean(b.marks), notes: Boolean(b.notes), s2t: Boolean(b.s2t) })))
   } catch (e) {
-    if (e instanceof ShareError) return e.code === 'not-md' ? c.json({ error: 'not-md' }, 400) : c.json({ error: 'not found' }, 404)
+    if (e instanceof ShareError) return e.code === 'not-text' ? c.json({ error: 'not-text' }, 400) : c.json({ error: 'not found' }, 404)
     throw e
   }
 })
@@ -599,26 +599,61 @@ const SHARE_HEADERS = {
   'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 }
 const shareMissing = (c: Context) => c.body(notFoundPage(), 404, { ...SHARE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' })
-// 碼 → 最新版文章；碼不對、已關、文章不在書庫或不是 md 都回 null
+// 碼 → 最新版文章或電子書；碼不對、已關、不在書庫、沒有文字（純音檔）、書檔不見都回 null
 function sharedArticle(code: string) {
   // 拿掉 publicBase＝分享功能整個關掉，之前建的網址也一起失效
   if (!cfg.publicBase) return null
   const s = shareByCode(db, code)
   const latest = s && latestItem(db, s.item)
   const v = latest ? getVer(latest) : undefined
-  if (!s || !v || v.kind !== 'md') return null
+  if (!s || !v || (v.kind !== 'md' && v.kind !== 'epub')) return null
   // 檔案在下次重掃前被刪掉或讀不到：當成不存在，不回 500
-  try { return { s, v, doc: readMd(v.path) } } catch { return null }
+  try {
+    if (v.kind === 'epub') return statSync(v.path).isFile() ? { s, v, doc: null } : null
+    return { s, v, doc: readMd(v.path) }
+  } catch { return null }
 }
 const dist = resolve(process.env.TANDEM_DIST ?? 'dist')
 const guestJson = (c: Context, body: unknown) => c.body(JSON.stringify(body), 200, { ...SHARE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' })
 type Shared = NonNullable<ReturnType<typeof sharedArticle>>
 // 訪客看到的內文：同一份 HTML 給內文、劃線位置、預覽，三者才對得上
 function guestDoc(a: Shared) {
-  const html = renderMd(a.doc.body, cfg.images)
+  const html = renderMd(a.doc!.body, cfg.images)
   const convert = a.s.s2t ? s2t : null
   return { html, convert, article: guestArticle(html, { code: a.s.code, domains: cfg.shareStripDomains, convert }) }
 }
+// 訪客 epub 的一章：跟 /api/doc 同一個 sanitizeDoc，只把網址換到這個分享底下；跳出書根的路徑不給網址。
+// 字一個都沒動，劃線位置跟登入版一樣。讀檔、解析出錯就丟例外，呼叫端回 404
+const DROP_URL = '\u0001drop'
+async function guestChapterDoc(a: Shared, n: number) {
+  const m = JSON.parse(a.v.meta)
+  const ch = m.chapters?.[n]
+  if (!ch) return null
+  const buf = await readEntry(a.v.path, ch.href)
+  if (!buf) return null
+  const base = `/s/${a.s.code}`
+  const file = (p: string) => safeBookPath(p) ? `${base}/file/${encodePath(p)}` : DROP_URL
+  const hrefs: string[] = m.chapters.map((x: any) => x.href)
+  const doc = sanitizeDoc(buf.toString('utf8'), ch.href, file, (h) => { const i = hrefs.indexOf(h); return i < 0 ? null : i })
+  const html = guestBookHtml(doc.html.replace(new RegExp(`\\s[^\\s"'<>/=]+="${DROP_URL}"`, 'g'), ''), a.s.code)
+  const inline = guardCss(doc.inline.map((css) => scopeCss(css, SCOPE, (u) => file(posix.normalize(posix.join(posix.dirname(ch.href), u))))).join('\n'), a.s.code)
+  const styles = doc.styles.filter((p) => safeBookPath(posix.normalize(p))).map((p) => `${base}/css/${encodePath(posix.normalize(p))}?r=${CSS_REV}`)
+  return { html, styles, inline, bodyClass: doc.bodyClass }
+}
+// 訪客 epub 的錯誤一律回同一個 404：壞編碼、書檔毀損、讀檔拋錯都不准 500
+const guestSafe = (f: (c: Context, a: Shared) => Promise<Response> | Response) => async (c: Context) => {
+  const a = sharedArticle(c.req.param('code') ?? '')
+  if (!a) return shareMissing(c)
+  try { return await f(c, a) } catch { return shareMissing(c) }
+}
+// /s/<碼>/<種類>/ 之後的書內路徑：照原始網址取，壞編碼回 null
+const bookPathOf = (c: Context) => {
+  const raw = new URL(c.req.url).pathname.split('/').slice(4).join('/')
+  try { return posix.normalize(decodeURIComponent(raw)) } catch { return null }
+}
+// 書裡的檔案（含封面）不准當網頁執行：svg 這類鎖進沙盒，比照 /api/file
+const BOOK_FILE_HEADERS = { ...SHARE_HEADERS, 'Content-Security-Policy': "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src 'self'" }
+const COVER_OG = /\.(png|jpe?g|webp)$/i
 // 打包檔與兩個固定檔：只送 dist 裡真的存在的檔，絕不退回送 index.html
 const fixedFile = (name: string, type: string) => (c: Context) => {
   if (!cfg.publicBase) return shareMissing(c)
@@ -636,48 +671,95 @@ app.get('/s/assets/*', (c) => {
   if (!existsSync(f) || !statSync(f).isFile()) return shareMissing(c)
   return c.body(new Uint8Array(readFileSync(f)), 200, { ...SHARE_HEADERS, 'Content-Type': MIME[extname(f).toLowerCase()] ?? 'application/octet-stream' })
 })
-app.get('/s/:code', (c) => {
-  const a = sharedArticle(c.req.param('code'))
-  if (!a) return shareMissing(c)
+app.get('/s/:code', guestSafe(async (c, a) => {
   const index = join(dist, 'index.html')
   if (!existsSync(index)) return c.body('並讀還沒建置', 503, { ...SHARE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' })
-  const { html, convert, article } = guestDoc(a)
+  const convert = a.s.s2t ? s2t : null
   const title = convert ? convert(a.v.title) : a.v.title
   const author = a.v.author ? (convert ? convert(a.v.author) : a.v.author) : ''
-  const allowed = shareImages(html), localized = Object.values(imageMap(cfg.images))
+  let description = '', image: string | null = null
+  if (a.v.kind === 'epub') {
+    const m = JSON.parse(a.v.meta)
+    const n = previewChapter((m.chapters ?? []).map((x: any) => ({ chars: Number(x.chars) || 0 })))
+    if (n !== null) {
+      // 那章讀不到、解析不了或取不出描述：描述留空，頁面照開（書檔不見已在 sharedArticle 擋成 404）
+      try {
+        const d = await guestChapterDoc(a, n)
+        description = d ? describe(d.html, { title, domains: cfg.shareStripDomains, convert, headings: false }) : ''
+      } catch { description = '' }
+    }
+    if (a.v.cover && COVER_OG.test(a.v.cover)) image = `/s/${a.s.code}/cover`
+  } else {
+    const { html, article } = guestDoc(a)
+    const allowed = shareImages(html), localized = Object.values(imageMap(cfg.images))
+    description = describe(article.html, { title, domains: cfg.shareStripDomains, convert })
+    image = firstImage(article.html, a.s.code, (n) => allowed.has(n) && localized.includes(n))
+  }
   const page = guestPage(readFileSync(index, 'utf8'), {
-    code: a.s.code, publicBase: cfg.publicBase!, title, author,
-    description: describe(article.html, { title, domains: cfg.shareStripDomains, convert }),
-    image: firstImage(article.html, a.s.code, (n) => allowed.has(n) && localized.includes(n)),
+    code: a.s.code, publicBase: cfg.publicBase!, title, author, description, image,
     locale: a.v.lang === 'en' ? 'en_US' : !a.s.s2t && JSON.parse(a.v.meta).simplified ? 'zh_CN' : 'zh_TW',
   })
   return c.body(page, 200, { ...SHARE_HEADERS, 'Content-Security-Policy': GUEST_CSP, 'Content-Type': 'text/html; charset=utf-8' })
-})
-app.get('/s/:code/item', (c) => {
-  const a = sharedArticle(c.req.param('code'))
-  return a ? guestJson(c, guestItem(a.v, a.s)) : shareMissing(c)
-})
-app.get('/s/:code/md', (c) => {
-  const a = sharedArticle(c.req.param('code'))
-  return a ? guestJson(c, { html: guestDoc(a).article.html }) : shareMissing(c)
-})
-app.get('/s/:code/marks', async (c) => {
-  const a = sharedArticle(c.req.param('code'))
-  if (!a) return shareMissing(c)
+}))
+app.get('/s/:code/item', guestSafe((c, a) => guestJson(c, guestItem(a.v, a.s))))
+app.get('/s/:code/md', guestSafe((c, a) => a.v.kind === 'md' ? guestJson(c, { html: guestDoc(a).article.html }) : shareMissing(c)))
+app.get('/s/:code/doc/:n', guestSafe(async (c, a) => {
+  const n = c.req.param('n') ?? ''
+  if (a.v.kind !== 'epub' || !/^\d+$/.test(n)) return shareMissing(c)
+  const d = await guestChapterDoc(a, Number(n))
+  return d ? guestJson(c, d) : shareMissing(c)
+}))
+app.get('/s/:code/css/*', guestSafe(async (c, a) => {
+  const p = bookPathOf(c)
+  if (a.v.kind !== 'epub' || p === null || !safeBookPath(p)) return shareMissing(c)
+  const buf = await readEntry(a.v.path, p)
+  if (!buf) return shareMissing(c)
+  let css = buf.toString('utf8')
+  // @import 必須在最前面，包進範圍會失效：先展開（只展開一層），比照 /api/css
+  for (const im of [...css.matchAll(/@import\s+(?:url\()?['"]?([^'")]+)['"]?\)?[^;]*;/gi)]) {
+    const sp = posix.normalize(posix.join(posix.dirname(p), im[1]))
+    const sub = safeBookPath(sp) ? await readEntry(a.v.path, sp) : null
+    css = css.replace(im[0], sub ? sub.toString('utf8') : '')
+  }
+  const file = (u: string) => { const q = posix.normalize(posix.join(posix.dirname(p), u)); return safeBookPath(q) ? `/s/${a.s.code}/file/${encodePath(q)}` : DROP_URL }
+  return c.body(guardCss(scopeCss(css, SCOPE, file), a.s.code), 200, { ...SHARE_HEADERS, 'Content-Type': 'text/css; charset=utf-8' })
+}))
+app.get('/s/:code/file/*', guestSafe(async (c, a) => {
+  const p = bookPathOf(c)
+  if (a.v.kind !== 'epub' || p === null || !safeBookPath(p)) return shareMissing(c)
+  const buf = await readEntry(a.v.path, p)
+  return buf ? c.body(new Uint8Array(buf), 200, { ...BOOK_FILE_HEADERS, 'Content-Type': bookMime(p) }) : shareMissing(c)
+}))
+app.get('/s/:code/cover', guestSafe(async (c, a) => {
+  if (a.v.kind !== 'epub' || !a.v.cover) return shareMissing(c)
+  const buf = await readEntry(a.v.path, a.v.cover)
+  return buf ? c.body(new Uint8Array(buf), 200, { ...BOOK_FILE_HEADERS, 'Content-Type': MIME[extname(a.v.cover).toLowerCase()] ?? 'application/octet-stream' }) : shareMissing(c)
+}))
+app.get('/s/:code/marks', guestSafe(async (c, a) => {
   if (!a.s.marks) return guestJson(c, [])
-  const { convert, article } = guestDoc(a)
+  const convert = a.s.s2t ? s2t : null
   const rows = await projectedMarks(db, a.s.user, { item: a.v.id, images: cfg.images, s2t: a.s.s2t })
-  return guestJson(c, guestMarks(rows, article, { marks: a.s.marks, notes: a.s.notes, convert }))
-})
-app.get('/s/:code/img/:name', (c) => {
-  const a = sharedArticle(c.req.param('code'))
-  const name = c.req.param('name')
+  const chapters = new Map<number, GuestChapter>()
+  if (a.v.kind === 'md') chapters.set(0, mdChapter(guestDoc(a).article, convert))
+  else {
+    // 只讀有劃線的那幾章；某章讀不到或解析失敗只跳過那章
+    for (const n of new Set(rows.filter((r) => !r.unresolved).map((r) => r.ch))) {
+      try {
+        const d = await guestChapterDoc(a, n)
+        if (d) chapters.set(n, epubChapter(d.html, convert))
+      } catch { /* 跳過這章 */ }
+    }
+  }
+  return guestJson(c, guestMarks(rows, chapters, { marks: a.s.marks, notes: a.s.notes, convert }))
+}))
+app.get('/s/:code/img/:name', guestSafe((c, a) => {
+  const name = c.req.param('name') ?? ''
   // 只准本篇本文裡實際出現、而且是 renderMd 從遠端圖換成本機檔的那些（map.json 登記過的）
-  if (!a || !shareImages(renderMd(a.doc.body, cfg.images)).has(name) || !Object.values(imageMap(cfg.images)).includes(name)) return shareMissing(c)
+  if (a.v.kind !== 'md' || !shareImages(renderMd(a.doc!.body, cfg.images)).has(name) || !Object.values(imageMap(cfg.images)).includes(name)) return shareMissing(c)
   const f = imgFile(cfg.images, name)
   if (!f) return shareMissing(c)
   return c.body(new Uint8Array(readFileSync(f)), 200, { ...SHARE_HEADERS, 'Content-Type': MIME[extname(f).toLowerCase()] ?? 'image/jpeg' })
-})
+}))
 app.get('/s', (c) => shareMissing(c))
 app.get('/s/*', (c) => shareMissing(c))
 app.all('/s', (c) => c.body(null, 405, { ...SHARE_HEADERS, Allow: 'GET, HEAD' }))

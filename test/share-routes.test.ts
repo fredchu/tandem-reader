@@ -259,11 +259,13 @@ sources:
     assert.equal(await r.text(), ROBOTS)
   })
 
-  await t.test('non-md cannot be shared', async () => {
+  await t.test('epub can be shared too (audio-only cannot: see guest-epub.test.ts)', async () => {
     assert.ok(epub, 'epub fixture scanned')
     const r = await s.send(`/api/share/${epub}`, 'PUT', { marks: true, notes: true, s2t: false })
-    assert.equal(r.status, 400)
-    assert.deepEqual(await r.json(), { error: 'not-md' })
+    assert.equal(r.status, 200)
+    const { code: epubCode } = await r.json()
+    assert.match(epubCode, /^[A-Za-z0-9_-]{22}$/)
+    await s.api(`/api/shares/${epubCode}`, 'DELETE')
     assert.equal((await s.send('/api/share/no-such-id', 'PUT', { marks: true, notes: true, s2t: false })).status, 404)
   })
 
