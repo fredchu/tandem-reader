@@ -2,10 +2,15 @@ import { native } from '../reader/native'
 import { adoptPos, flush } from './api'
 import { receiveSaved } from './offline'
 import { Player, type Backend, type PlayerState } from '../reader/player'
+import { guestCode } from './guest'
 
-// 全站只有一個播放器：回書櫃時照樣在播
-export const browser = native ? null : new Player()
-export const player: Backend = native ?? browser!
+// 全站只有一個播放器：回書櫃時照樣在播。訪客沒有聲音：不建播放器（它一建就去抓 /silence.m4a）
+const silent: Backend = {
+  state: 'idle', time: 0, duration: 0, playing: false,
+  onState() {}, onTime() {}, onEvent() {}, play() {}, pause() {}, toggle() {}, seek() {}, jump() {},
+}
+export const browser = native || guestCode ? null : new Player()
+export const player: Backend = native ?? browser ?? silent
 const listeners = new Set<() => void>()
 export function subscribePlayer(fn: () => void) {
   listeners.add(fn)

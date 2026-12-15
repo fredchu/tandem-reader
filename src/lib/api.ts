@@ -1,4 +1,5 @@
 import { native, nativeOwns } from '../reader/native.ts'
+import { guestCode } from './guest.ts'
 // 呼叫伺服器。斷線時進度先存手機，連上再補送。
 export class LoginNeeded extends Error {}
 
@@ -6,6 +7,7 @@ export class LoginNeeded extends Error {}
 export const conn = { cached: false }
 
 export async function getJson<T>(url: string): Promise<T> {
+  guard(url)
   const r = await fetch(url, { credentials: 'same-origin' })
   conn.cached = r.headers.get('x-tandem-cache') === '1'
   if (r.status === 401) throw new LoginNeeded()
@@ -21,6 +23,11 @@ export async function cachedJson<T>(url: string): Promise<T | null> {
   } catch {
     return null
   }
+}
+
+// 訪客模式一律不碰 /api/：Fred 已登入的瀏覽器打開分享網址時，伺服器擋不住，只能靠這裡不發
+function guard(url: string) {
+  if (guestCode && !url.startsWith(`/s/${guestCode}/`)) throw new Error('guest: ' + url)
 }
 
 export class HttpError extends Error {
@@ -46,6 +53,7 @@ export function plainError(e: unknown): { text: string; kind: 'offline' | 'missi
 }
 
 export async function send(method: string, url: string, body?: unknown) {
+  guard(url)
   const r = await fetch(url, {
     method,
     credentials: 'same-origin',
@@ -119,6 +127,7 @@ export function pickPos(id: string, server: Pos | null) {
 const beforeReady = new Map<string, Pos>()
 
 export function savePos(id: string, pos: Pos, push: boolean) {
+  if (guestCode) return
   if (native && !native.readyReceived) {
     if (pos.at > (beforeReady.get(id)?.at ?? -1)) beforeReady.set(id, pos)
     return
@@ -141,7 +150,7 @@ function pending(): Record<string, Pos> {
 
 let flushing = false
 export async function flush() {
-  if (flushing || (native && !native.readyReceived)) return
+  if (guestCode || flushing || (native && !native.readyReceived)) return
   // session 的 ready.then(flush) 會在這裡依照已確認的寫入權逐本處理。
   for (const [id, pos] of beforeReady) {
     if (!nativeOwns(id) && pos.at > (pickPos(id, null)?.at ?? -1)) savePos(id, pos, false)
@@ -170,8 +179,8 @@ export async function flush() {
 
 // 切到背景時用 sendBeacon：頁面被收掉也送得出去
 export function beacon(id: string, pos: Pos) {
-  if (nativeOwns(id) || !navigator.sendBeacon) return
+  if (guestCode || nativeOwns(id) || !navigator.sendBeacon) return
   navigator.sendBeacon(`/api/progress/${id}`, new Blob([JSON.stringify(pos)], { type: 'application/json' }))
 }
 
-addEventListener('online', () => flush())
+if (!guestCode) addEventListener('online', () => flush())

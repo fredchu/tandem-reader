@@ -13,6 +13,7 @@
   import Settings from './routes/Settings.svelte'
   import Login from './routes/Login.svelte'
   import { LoginNeeded } from './lib/api'
+  import { guestCode } from './lib/guest'
 
   let showUpdate = $state(false)
   function dismissUpdate() {
@@ -20,6 +21,8 @@
     showUpdate = false
   }
   onMount(() => {
+    // 訪客：不檢查新版（index.html 在登入鎖後面，抓到的是登入頁，會誤報有新版）
+    if (guestCode) return
     async function checkForeground() {
       if (document.visibilityState !== 'visible' || updateDismissed) return
       const time = Date.now()
@@ -34,12 +37,15 @@
 
   let needLogin = $state(false)
   addEventListener('unhandledrejection', (e) => {
-    if (e.reason instanceof LoginNeeded) needLogin = true
+    if (!guestCode && e.reason instanceof LoginNeeded) needLogin = true
   })
   const readerId = $derived(route.path.startsWith('/r/') ? route.path.slice(3) : '')
 </script>
 
-{#if needLogin}
+<!-- 訪客只看得到分享的這一篇：改 hash 也不離開 -->
+{#if guestCode}
+  <Reader id={guestCode} />
+{:else if needLogin}
   <Login onDone={() => (needLogin = false)} />
 {:else if readerId}
   {#key readerId}

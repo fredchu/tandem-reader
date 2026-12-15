@@ -1,4 +1,5 @@
 import type { Pos } from '../lib/api'
+import { guestCode } from '../lib/guest.ts'
 import type { Backend, PlayerState } from './player'
 
 export type Media = { bookId: string; audioId: string; audioUrl: string }
@@ -155,6 +156,7 @@ export class NativeBackend implements Backend {
   }
 }
 
-const handler = typeof window !== 'undefined' && window.webkit?.messageHandlers?.tandemAudio
+// 訪客模式不接 iOS App 的原生橋：不播放、不存書、不收送進度
+const handler = !guestCode && typeof window !== 'undefined' && window.webkit?.messageHandlers?.tandemAudio
 export const native = handler ? new NativeBackend(handler) : null
 export const nativeOwns = (id: string) => native?.owns(id) ?? false

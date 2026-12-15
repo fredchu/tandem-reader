@@ -1,3 +1,4 @@
+import { guestCode } from './guest'
 // 個人設定存在這台裝置（電子紙模式、主題、字級等每台不同）
 export type Theme = 'cassette' | 'kraft' | 'night' | 'ink' | 'navy'
 export const THEMES: { id: Theme; name: string; dark: boolean; card: string; frame: string; ink: string }[] = [
@@ -31,7 +32,8 @@ type Prefs = {
   pageAnim: boolean // 翻頁時滑過去（電子紙一律不動）
   shelfView: 'list' | 'grid' // 書櫃：清單或封面牆
 }
-const KEY = 'tandem:prefs'
+// 訪客的偏好存在自己的名稱底下：Fred 用同一個瀏覽器開分享網址，也不會讀到或改到平常的設定
+const KEY = guestCode ? 'tandem:guest:prefs' : 'tandem:prefs'
 const defaults: Prefs = {
   eink: /boox|onyx/i.test(navigator.userAgent) || matchMedia('(update: slow)').matches,
   theme: 'system',
