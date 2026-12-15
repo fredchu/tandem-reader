@@ -23,6 +23,8 @@ author: 測試作者
 
 ![外](https://cdn.example.com/ext.png)
 
+![新格式](https://cdn.example.com/c.avif)
+
 <img src="/api/img/map.json">
 
 第二段會被改掉的句子。
@@ -48,7 +50,8 @@ async function start(t: any, yaml: (dirs: { articles: string; books: string; ima
   writeFileSync(join(books, 'book.epub'), marksBook(['<p>電子書內容</p>']))
   writeFileSync(join(images, 'a.png'), 'PNG-A')
   writeFileSync(join(images, 'other.png'), 'PNG-OTHER')
-  writeFileSync(join(images, 'map.json'), JSON.stringify({ 'https://cdn.example.com/a.png': 'a.png', 'https://cdn.example.com/other.png': 'other.png' }))
+  writeFileSync(join(images, 'c.avif'), 'AVIF-C')
+  writeFileSync(join(images, 'map.json'), JSON.stringify({ 'https://cdn.example.com/a.png': 'a.png', 'https://cdn.example.com/other.png': 'other.png', 'https://cdn.example.com/c.avif': 'c.avif' }))
   const config = join(dir, 'tandem.yaml')
   writeFileSync(config, yaml({ articles, books, images }))
   const url = `http://127.0.0.1:${await freePort()}`
@@ -232,6 +235,10 @@ sources:
     assert.equal(await img.text(), 'PNG-A')
     assert.equal(img.headers.get('cache-control'), 'no-store')
     assert.equal(img.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive')
+    assert.equal(img.headers.get('content-type'), 'image/png')
+    const avif = await s.send(`/s/${code}/img/c.avif`, 'GET', undefined, anon)
+    assert.equal(avif.status, 200)
+    assert.equal(avif.headers.get('content-type'), 'image/avif')
     for (const p of ['/s/../api/library', `/s/${code}/../../api/library`, '/s/%2e%2e/api/library']) {
       const r = await s.raw(p)
       assert.ok(!r.body.includes('"items"'), p)

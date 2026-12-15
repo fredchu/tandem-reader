@@ -25,7 +25,7 @@ const app = new Hono<Env>()
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.xhtml': 'application/xhtml+xml', '.htm': 'text/html', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+  '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
   '.otf': 'font/otf', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.vtt': 'text/vtt; charset=utf-8', '.webmanifest': 'application/manifest+json',
   '.ico': 'image/x-icon',
 }
