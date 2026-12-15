@@ -4,15 +4,43 @@
 // - 音檔：快取裡有整檔時，自己切出瀏覽器要的那一段（Safari 播放一定會要分段）
 const SHELL = 'tandem-shell-v2'
 const BOOKS = 'tandem-books-v1'
-const SHELL_URLS = ['/', '/index.html', '/silence.m4a', '/manifest.webmanifest', '/icon.svg', '/favicon.svg', '/icon-192.png', '/icon-512.png', '/icon-180.png']
+const SHELL_URLS = ['/silence.m4a', '/manifest.webmanifest', '/icon.svg', '/favicon.svg', '/icon-192.png', '/icon-512.png', '/icon-180.png']
 
-self.addEventListener('install', (e) => {
-  e.waitUntil(
-    caches
-      .open(SHELL)
-      .then((c) => Promise.all(SHELL_URLS.map((u) => c.add(u).catch(() => {}))))
-      .then(() => self.skipWaiting()),
-  )
+
+// 同一次更新先存齊所有帶指紋的程式和樣式，最後才替換入口。
+let updating
+function prepareShell() {
+  if (!updating) updating = refreshShell().finally(() => { updating = undefined })
+  return updating
+}
+
+async function refreshShell() {
+  const cache = await caches.open(SHELL)
+  const index = await fetch('/index.html', { cache: 'no-store' })
+  if (!index.ok) throw new Error('入口下載失敗')
+  const html = await index.clone().text()
+  const urls = [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+\.(?:js|css)(?:\?[^"']*)?)["']/g)].map(m => m[1])
+  if (!urls.some(u => /\.js(\?|$)/.test(u))) throw new Error('入口缺少程式')
+  await Promise.all(urls.map(async url => {
+    if (await cache.match(url)) return
+    const res = await fetch(url)
+    if (!res.ok || res.headers.get('content-type')?.includes('text/html')) throw new Error(url)
+    await cache.put(url, res)
+  }))
+  await cache.put('/index.html', index)
+}
+
+self.addEventListener('install', e => {
+  e.waitUntil(Promise.all([
+    prepareShell(),
+    caches.open(SHELL).then(c => Promise.all(SHELL_URLS.map(u => c.add(u).catch(() => {})))),
+  ]).then(() => self.skipWaiting()))
+})
+
+self.addEventListener('message', e => {
+  if (e.data === 'prepareShell') {
+    e.waitUntil(prepareShell().then(() => e.ports[0].postMessage(true), () => e.ports[0].postMessage(false)))
+  }
 })
 self.addEventListener('activate', (e) => {
   e.waitUntil(
@@ -121,11 +149,17 @@ self.addEventListener('fetch', (e) => {
   const p = url.pathname
   if (p.startsWith('/api/audio/')) return e.respondWith(audio(req))
   if (/^\/api\/(doc|css|file|img|cover|vtt|md)\//.test(p)) return e.respondWith(cacheFirst(req))
+  if (p.startsWith('/api/item/') && url.searchParams.has('saved')) return e.respondWith(cacheFirst(req))
   if (/^\/api\/(item|marks|library)/.test(p)) return e.respondWith(networkFirst(req, BOOKS))
   if (p.startsWith('/api/')) return
   if (p.startsWith('/assets/')) return e.respondWith(assets(req))
   if (url.searchParams.has('fresh')) return
   // 其餘都是網站外殼（單頁 app：任何路徑都回 index.html）
-  if (req.mode === 'navigate') return e.respondWith(staleWhileRevalidate(new Request('/index.html'), SHELL))
+  if (req.mode === 'navigate' || p === '/index.html' || p === '/') {
+    const update = prepareShell()
+    e.waitUntil(update.catch(() => {}))
+    return e.respondWith(caches.open(SHELL).then(async cache =>
+      (await cache.match('/index.html')) || update.then(() => cache.match('/index.html')).catch(() => fetch(req))))
+  }
   e.respondWith(staleWhileRevalidate(req, SHELL))
 })

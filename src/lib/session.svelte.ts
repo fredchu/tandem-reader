@@ -1,11 +1,35 @@
-import { Player, type PlayerState } from '../reader/player'
+import { native } from '../reader/native'
+import { adoptPos, flush } from './api'
+import { receiveSaved } from './offline'
+import { Player, type Backend, type PlayerState } from '../reader/player'
 
 // 全站只有一個播放器：回書櫃時照樣在播
-export const player = new Player()
-export const now = $state({ id: '', title: '', author: '', state: 'idle' as PlayerState, time: 0, duration: 0, toast: '' })
+export const browser = native ? null : new Player()
+export const player: Backend = native ?? browser!
+const listeners = new Set<() => void>()
+export function subscribePlayer(fn: () => void) {
+  listeners.add(fn)
+  return () => { listeners.delete(fn) }
+}
+player.onTime = t => {
+  if (native && t === now.time) return
+  now.time = t
+  for (const fn of listeners) fn()
+}
+export const now = $state({ id: '', audioId: '', audioUrl: '', title: '', author: '', state: 'idle' as PlayerState, time: 0, duration: 0, toast: '' })
 player.onState = (s) => {
+  if (native) {
+    const m = native.media
+    now.id = m?.bookId ?? ''
+    now.audioId = m?.audioId ?? ''
+    now.audioUrl = m?.audioUrl ?? ''
+    now.title = m?.title ?? ''
+    now.author = m?.artist ?? ''
+    now.time = native.time
+  }
   now.state = s
   now.duration = player.duration
+  if (native) for (const fn of listeners) fn()
 }
 let toastTimer = 0
 export function toast(msg: string) {
@@ -14,6 +38,17 @@ export function toast(msg: string) {
   toastTimer = window.setTimeout(() => (now.toast = ''), 3200)
 }
 player.onEvent = toast
+
+if (native) {
+  window.__tandemAudio = {
+    update: s => native!.update(s),
+    progress: ({ bookId, pos }) => adoptPos(bookId, pos),
+    saved: receiveSaved,
+  }
+  native.start()
+  if (window.__tandemNativeSaved) receiveSaved(window.__tandemNativeSaved)
+  void native.ready.then(flush)
+}
 
 export const route = $state({ path: location.hash.slice(1) || '/' })
 addEventListener('hashchange', () => (route.path = location.hash.slice(1) || '/'))

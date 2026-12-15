@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { native } from '../reader/native'
   import { onMount } from 'svelte'
   import { getJson, send } from '../lib/api'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
@@ -46,8 +47,16 @@
     toast('開始重新整理書櫃')
     status = await getJson<Status>('/api/status').catch(() => null)
   }
+  onMount(() => {
+    if (!native) return
+    addEventListener('tandem:offline', refreshSaved)
+    return () => removeEventListener('tandem:offline', refreshSaved)
+  })
   async function drop(id: string) {
     await removeItem(id)
+    await refreshSaved()
+  }
+  async function refreshSaved() {
     saved = Object.values(savedList())
     info = await storageInfo()
   }
@@ -65,10 +74,12 @@
       <span>簡體書自動轉成繁體<small>總開關；每本書也能在閱讀時單獨切換</small></span>
       <input type="checkbox" checked={prefs.s2t} onchange={(e) => ((prefs.s2t = e.currentTarget.checked), savePrefs())} />
     </label>
+    {#if !native}
     <label class="opt">
       <span>背景暫停時保持喚醒<small>iPhone 主畫面 app 在背景暫停後常叫不醒；開著會播無聲音檔最多 30 分鐘</small></span>
       <input type="checkbox" checked={prefs.keepAlive} onchange={(e) => ((prefs.keepAlive = e.currentTarget.checked), savePrefs())} />
     </label>
+    {/if}
   </section>
 
   <section class="vpwrap">

@@ -1,3 +1,4 @@
+import { native, nativeOwns } from '../reader/native.ts'
 // 呼叫伺服器。斷線時進度先存手機，連上再補送。
 export class LoginNeeded extends Error {}
 
@@ -23,11 +24,13 @@ export async function cachedJson<T>(url: string): Promise<T | null> {
 }
 
 export class HttpError extends Error {
+  status: number
   constructor(
-    public status: number,
+    status: number,
     url: string,
   ) {
     super(`${status} ${url}`)
+    this.status = status
   }
 }
 
@@ -46,7 +49,7 @@ export async function send(method: string, url: string, body?: unknown) {
   const r = await fetch(url, {
     method,
     credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers: body ? { ...(native && url.startsWith('/api/progress/') ? { 'X-Tandem-Writer': 'web' } : {}), 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
   })
   if (r.status === 401) throw new LoginNeeded()
@@ -66,7 +69,19 @@ export function localPos(id: string): Pos | null {
   }
 }
 
+export function adoptPos(id: string, pos: Pos) {
+  if (pos.at > (localPos(id)?.at ?? -1)) localStorage.setItem(LOCAL + id, JSON.stringify(pos))
+}
+
+export function pickPos(id: string, server: Pos | null) {
+  const injected = native ? window.__tandemNativePos?.[id] : null
+  return [server, injected].reduce<Pos | null>((best, p) =>
+    p && (!best || p.at > best.at) ? p : best, localPos(id))
+}
+
 export function savePos(id: string, pos: Pos, push: boolean) {
+  if (native && !native.readyReceived) return adoptPos(id, pos)
+  if (nativeOwns(id)) return
   localStorage.setItem(LOCAL + id, JSON.stringify(pos))
   const pend = pending()
   pend[id] = pos
@@ -89,6 +104,7 @@ export async function flush() {
   try {
     const pend = pending()
     for (const [id, pos] of Object.entries(pend)) {
+      if (nativeOwns(id)) continue
       try {
         const r = await send('PUT', `/api/progress/${id}`, pos)
         if (r.ok || r.status === 409) {
@@ -107,7 +123,7 @@ export async function flush() {
 
 // 切到背景時用 sendBeacon：頁面被收掉也送得出去
 export function beacon(id: string, pos: Pos) {
-  if (!navigator.sendBeacon) return
+  if (nativeOwns(id) || !navigator.sendBeacon) return
   navigator.sendBeacon(`/api/progress/${id}`, new Blob([JSON.stringify(pos)], { type: 'application/json' }))
 }
 

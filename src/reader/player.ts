@@ -5,7 +5,22 @@ export type PlayerState = 'idle' | 'loading' | 'playing' | 'paused' | 'holding' 
 
 const HOLD_LIMIT = 30 * 60 * 1000
 
-export class Player {
+export interface Backend {
+  state: PlayerState
+  readonly time: number
+  readonly duration: number
+  readonly playing: boolean
+  onState: (state: PlayerState) => void
+  onTime: (time: number) => void
+  onEvent: (message: string) => void
+  play(): void
+  pause(): void
+  toggle(): void
+  seek(time: number, keepPlaying?: boolean): void
+  jump(delta: number): void
+}
+
+export class Player implements Backend {
   a = new Audio()
   silent = new Audio('/silence.m4a')
   hold: { t: number; since: number } | null = null

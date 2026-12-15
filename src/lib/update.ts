@@ -19,7 +19,6 @@ export async function applyUpdate(): Promise<boolean> {
   if (previous && now - previous < 20_000) return true
   const probe = await fetch('/index.html?fresh=' + now, { cache: 'no-store' }).catch(() => null)
   if (!probe?.ok) return false
-  sessionStorage.setItem('tandem-updating', String(now))
 
   const workers = navigator.serviceWorker
   const reg = await workers?.getRegistration().catch(() => undefined)
@@ -43,8 +42,24 @@ export async function applyUpdate(): Promise<boolean> {
     }
   }
 
-  const keys = await caches.keys()
-  await Promise.all(keys.filter((key) => key.startsWith('tandem-shell')).map((key) => caches.delete(key)))
+  if (workers && !await prepareShell()) return false
+  sessionStorage.setItem('tandem-updating', String(now))
   location.reload()
   return true
+}
+
+export function prepareShell(): Promise<boolean> {
+  const worker = navigator.serviceWorker?.controller
+  if (!worker) return Promise.resolve(false)
+  return new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel()
+    const finish = (ok: boolean) => {
+      clearTimeout(timer)
+      port1.close()
+      resolve(ok)
+    }
+    const timer = setTimeout(() => finish(false), 15000)
+    port1.onmessage = e => finish(e.data === true)
+    try { worker.postMessage('prepareShell', [port2]) } catch { finish(false) }
+  })
 }

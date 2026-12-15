@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount, onDestroy, tick } from 'svelte'
   import { Book, getS2T, convertTree, type Item, type Mark } from '../reader/engine'
-  import { getJson, cachedJson, send, savePos, localPos, beacon, flush, conn, plainError, type Pos } from '../lib/api'
-  import { player, now, toast, go } from '../lib/session.svelte'
+  import { getJson, pickPos as newest, cachedJson, send, savePos, localPos, beacon, flush, conn, plainError, type Pos } from '../lib/api'
+  import { native, nativeOwns, matches, loadFor } from '../reader/native'
+  import { browser, subscribePlayer, player, now, toast, go } from '../lib/session.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { catNo, stripes, fmtTime } from '../lib/catno'
-  import { isSaved, saveItem, isSaving, removeItem, keepRecent, cacheMarks, marksUrl } from '../lib/offline'
+  import { openNativeItem, clearing, changed, deleting, newer, unavailable, isSaved, saveItem, removeItem, keepRecent, cacheMarks, marksUrl } from '../lib/offline'
   import Icon from '../ui/Icon.svelte'
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
@@ -133,6 +134,12 @@
   let picked = $state<Mark | null>(null)
   let editing = $state<{ mark: Mark | null; draft: { start: number; end: number; quote: string } | null; text: string } | null>(null)
   let saving = $state(-1)
+  let notice = $state('')
+  function syncOffline() {
+    if (!item) return
+    notice = clearing(id) ? deleting : changed(id, item.audio?.url) ? newer : notice === unavailable ? unavailable : ''
+    offline = !notice && isSaved(id)
+  }
   let offline = $state(false)
   let simplified = $state(false)
   let online = $state(navigator.onLine)
@@ -141,7 +148,8 @@
   let canColumns = $state(false)
   let oneCol = $state(false)
 
-  const mine = $derived(!!item?.audio && now.id === id)
+  const mine = $derived(!!item?.audio && now.id === id && (!native || matches(
+    { bookId: now.id, audioId: now.audioId, audioUrl: now.audioUrl }, id, item.audio)))
   const playing = $derived(mine && (now.state === 'playing' || now.state === 'loading'))
   const time = $derived(mine ? now.time : (item?.progress?.sec ?? 0))
   const duration = $derived(item?.audio?.duration ?? 0)
@@ -181,13 +189,14 @@
   // 狀態各有名字和記號（記號形狀見 .state 樣式），不只靠顏色
   const stateKey = $derived.by(() => {
     if (err && !item) return 'error'
+    if (notice) return notice === unavailable ? 'nonet' : 'loading'
     if (mine && now.state === 'playing') return 'playing'
     if (saving >= 0) return 'saving'
     if (!online) return offline ? 'offline' : 'nonet'
     return mine ? now.state : 'idle'
   })
   const stateName = $derived(
-    ({
+    notice || ({
       playing: '播放中',
       saving: `存到手機 ${Math.max(0, saving)}%`,
       offline: '離線・已存手機',
@@ -197,7 +206,7 @@
       paused: '暫停',
       holding: '背景暫停',
       error: err && !item ? '讀不到' : '聲音讀不到',
-    } as Record<string, string>)[stateKey] ?? '',
+    } as Record<string, string>)[stateKey] || '',
   )
   const chTitle = $derived(item?.kind === 'epub' ? item.chapters[ch]?.title || `第 ${ch + 1} 段` : (item?.title ?? ''))
   const lowAlign = $derived(item?.realKind !== item?.kind)
@@ -212,24 +221,26 @@
     mq.onchange = () => (wideScreen = mq.matches)
     try {
       // 離線優先：手機裡有這本的書目就先用它開書，不等網路；網路的那份回來再更新
-      const fresh = getJson<Item & { redirect?: string }>(`/api/item/${id}`)
+      const opened = native ? await openNativeItem<Item & { redirect?: string }>(id) : null
+      const fresh = opened ? Promise.resolve(opened.item) : getJson<Item & { redirect?: string }>(`/api/item/${id}`)
       fresh.catch(() => {})
-      const cached = await cachedJson<Item & { redirect?: string }>(`/api/item/${id}`)
+      const cached = native ? null : await cachedJson<Item & { redirect?: string }>(`/api/item/${id}`)
       const it = cached ?? (await fresh)
       if (it.redirect) return go(`/r/${it.redirect}`)
       item = it
       const markUrl = marksUrl(id, it.settings.s2t ?? (prefs.s2t && it.simplified))
       const freshMarks = getJson<Mark[]>(markUrl)
       freshMarks.catch(() => {})
-      offline = isSaved(id)
-      if (!cached && conn.cached) online = false // 書目是從手機快取拿的＝現在連不到伺服器
+      syncOffline()
+      if (opened ? opened.cached : !cached && conn.cached) online = false // 書目是從手機快取拿的＝現在連不到伺服器
       await tick()
       book = new Book(it, host, root, styleHost)
-      await book.loadCues()
+      await Promise.all([book.loadCues(), native?.ready])
+      if (mine && native?.paused(id)) pausedGen = native.confirmed?.gen
       marks = book.marks = (cached ? (await cachedJson<Mark[]>(markUrl)) ?? (await cachedJson<Mark[]>(`/api/marks/${id}`)) : null) ?? (await freshMarks.catch(() => []))
       const pos = pickPos(it)
       seenAt = pos?.at ?? 0
-      if (mine && player.time) {
+      if (mine && (native ? playing : player.time)) {
         await openAt(book.chapterOfCue(cueOf(player.time)), null)
         follow(cueOf(player.time), true)
       } else if (pos) {
@@ -278,10 +289,12 @@
   }
 
   function pickPos(it: Item): Pos | null {
-    const l = localPos(id)
-    const s = it.progress as Pos | null
-    if (l && s) return l.at >= s.at ? l : s
-    return l ?? s
+    const p = newest(id, it.progress)
+    if (native && it.audio && p?.sec != null && p.cue == null && book?.cues.length) {
+      const cue = cueOf(p.sec)
+      return { ...p, cue, ch: book.chapterOfCue(cue) }
+    }
+    return p
   }
 
   function cueOf(t: number) {
@@ -430,7 +443,7 @@
     } else if (item?.audio) {
       // 沒在播：讀到哪，聲音就記到哪，下次按播放從這裡唸
       const r = cue >= 0 ? book!.cueRange(cue) : null
-      const i = r && book!.inView(r) ? cue : book!.topCue()
+      const i = native && pending >= 0 ? pending : r && book!.inView(r) ? cue : book!.topCue()
       if (i >= 0) {
         p.cue = i
         p.sec = mine && i === cue ? player.time : book!.cues[i].start
@@ -449,9 +462,15 @@
   }
   function save(push: boolean) {
     if (!book || !item) return
+    if (native?.readyReceived && nativeOwns(id) && !readMoved) { moved = false; return }
     const p = measurable() ? currentPos() : lastGood
     if (!p) return
     lastGood = p
+    if (native?.readyReceived && nativeOwns(id)) {
+      if (readMoved && mine && native?.readPos(id, p)) readMoved = false
+      moved = false
+      return
+    }
     savePos(id, p, push)
     seenAt = Math.max(seenAt, p.at)
     moved = false
@@ -462,10 +481,15 @@
   // 只有使用者自己捲才算閱讀進度；程式捲動不算，免得蓋掉別台裝置的進度
   // 這個畫面上次存檔後有沒有被讀過（捲動、翻頁、播放）。沒動過的畫面切走或關掉時不存，
   // 免得另一個分頁或手機上停在舊位置的畫面，用「現在」的時間把別處新的進度蓋掉
+  let readMoved = false
   let moved = false
   // 這個畫面看過的最新進度時間：回到前景時，別處比它新才跳過去
   let seenAt = 0
+  const markRead = () => {
+    if (mine && native?.paused(id)) readMoved = true
+  }
   const markUser = () => {
+    markRead()
     moved = true
     userScrollUntil = Date.now() + 6000
     userScrolledAt = Date.now()
@@ -502,35 +526,58 @@
   }
 
   // ---------- 播放器 ----------
-  const unsubTime = (t: number) => {
-    now.time = t
+  let pausedGen: number | undefined
+  let following = false
+  function playerChanged() {
+    if (native) {
+      const gen = mine && native.paused(id) ? native.confirmed?.gen : undefined
+      if (gen !== pausedGen) {
+        pausedGen = gen
+        readMoved = moved = false
+        clearTimeout(scrollTimer)
+        clearTimeout(goodTimer)
+        userScrolledAt = 0
+      }
+      if (!playing) { following = false; return }
+      if (!book || !book.cues.length || loading) return
+      if (!following) userScrollUntil = 0
+      void follow(cueOf(now.time), !following)
+      following = true
+      return
+    }
     if (!mine || !book) return
     if (playing) moved = true
-    const i = cueOf(t)
+    const i = cueOf(now.time)
     if (i !== cue) follow(i)
     if (Date.now() - lastLocal > 4000) save(Date.now() - lastPush > 20000)
   }
-  function ensureMine() {
+  function ensureMine(autoplay = false) {
     if (!item?.audio) return false
-    if (now.id !== id) {
-      player.load(item.audio.url, { title: item.title, artist: item.author, artwork: item.cover ?? undefined })
-      now.id = id
-      now.title = item.title
-      now.author = item.author
-      now.duration = item.audio.duration
-      // 從畫面上看到的那段開始：正在畫底色的段落還在畫面上就用它，不然用畫面頂端那段
+    if (!mine) {
+      const audio = item.audio
       const r = cue >= 0 ? book!.cueRange(cue) : null
       const i = r && book!.inView(r) ? cue : book!.topCue()
       const p = pickPos(item)
       const start = i >= 0 ? (i === cue && p?.cue === cue && p.sec != null ? p.sec : book!.cues[i].start) : (p?.sec ?? 0)
+      if (native) {
+        readMoved = moved = false
+        native.load(loadFor(item, audio, id, start, autoplay))
+        return true
+      }
+      browser!.load(audio.url, { title: item.title, artist: item.author, artwork: item.cover ?? undefined })
+      now.id = id
+      now.title = item.title
+      now.author = item.author
+      now.duration = audio.duration
       player.seek(start)
     }
-    player.onTime = unsubTime
-    player.keepAlive = prefs.keepAlive
+    if (browser) browser.keepAlive = prefs.keepAlive
     return true
   }
   function toggle() {
+    if (native && !mine) { ensureMine(true); return }
     if (!ensureMine()) return
+    if (native && readMoved) save(true)
     if (!playing) {
       userScrollUntil = 0
       away = false
@@ -564,7 +611,9 @@
     pending = -1
     userScrollUntil = 0
     away = false
+    readMoved = false
     player.seek(t, playing)
+    if (native && !playing) void follow(cueOf(t), true)
     save(true)
   }
   function backToNow() {
@@ -584,6 +633,7 @@
   async function jumpToAnchor(n: number, id: string) {
     if (!book) return
     rememberJump()
+    markRead()
     if (n !== ch) await openAt(n, null)
     const el = id ? root.querySelector(`[id="${CSS.escape(id)}"]`) : null
     // 用引擎捲動：雙欄要對齊整頁、直排要對齊行，瀏覽器內建的 scrollIntoView 會停在兩頁中間
@@ -654,6 +704,8 @@
     if (playing) playCue(i)
     else {
       pending = i
+      markRead()
+      if (readMoved) save(true)
     }
   }
 
@@ -777,6 +829,7 @@
     rememberJump(!backIsReturn)
     markUser()
     if (to.time != null && mine) {
+      readMoved = false
       userScrollUntil = 0
       away = false
       player.seek(to.time, playing)
@@ -787,7 +840,7 @@
     // 只記了文字位置、聲音卻已經跳走：聲音也拉回畫面上這段
     if (to.time == null && mine && item?.audio) {
       const i = book.topCue()
-      if (i >= 0) player.seek(book.cues[i].start, playing)
+      if (i >= 0 && (!native || playing)) player.seek(book.cues[i].start, playing)
     }
     save(true)
   }
@@ -850,19 +903,23 @@
 
   async function toggleOffline() {
     if (!item) return
-    if (offline) {
+    if (notice === deleting) return
+    if (offline || notice === newer) {
       await removeItem(id)
       offline = false
-      toast('已從手機移除')
+      if (!clearing(id)) toast('已從手機移除')
       return
     }
     saving = 0
     try {
       await saveItem(id, (d, t) => (saving = Math.round((d / t) * 100)))
-      offline = true
-      toast('已存到手機，沒網路也能讀和聽')
+      notice = ''
+      syncOffline()
+      if (offline) toast('已存到手機，沒網路也能讀和聽')
     } catch (e) {
-      toast('存到手機失敗：' + (e as Error).message)
+      const msg = (e as Error).message
+      if ([newer, deleting, unavailable].includes(msg)) notice = msg
+      else toast('存到手機失敗：' + msg)
     } finally {
       saving = -1
     }
@@ -871,6 +928,7 @@
   // ---------- 前景／背景 ----------
   async function onVis() {
     if (document.visibilityState === 'hidden') {
+      if (nativeOwns(id)) { if (readMoved || moved) save(false); return }
       if (book && item && moved) {
         const p = currentPos()
         savePos(id, p, false)
@@ -881,10 +939,11 @@
       return
     }
     flush()
-    if (playing || !book || !item) return
+    if (nativeOwns(id) || playing || !book || !item) return
     // 回到前景：看別台裝置有沒有讀得更新
     // 比的是這個畫面自己看過的時間，不是手機裡的那份：同一個瀏覽器的另一個分頁也會寫手機裡那份
     const r = await getJson<Pos>(`/api/progress/${id}`).catch(() => null)
+    if (nativeOwns(id)) return
     const l = localPos(id)
     const s = r?.at && (!l || r.at >= l.at) ? r : l
     if (s?.at && s.at > seenAt + 1000) {
@@ -966,7 +1025,15 @@
     document.addEventListener('selectionchange', onSelChange)
     addEventListener('online', onOnline)
     addEventListener('offline', onOnline)
-    addEventListener('pagehide', () => moved && save(true))
+    const hide = () => { if (moved || readMoved) save(true) }
+    const unsubscribe = subscribePlayer(playerChanged)
+    addEventListener('pagehide', hide)
+    if (native) addEventListener('tandem:offline', syncOffline)
+    return () => {
+      unsubscribe()
+      removeEventListener('pagehide', hide)
+      removeEventListener('tandem:offline', syncOffline)
+    }
   })
   onDestroy(() => {
     clearTimeout(heldTimer)
@@ -978,8 +1045,7 @@
     clearTimeout(scrollTimer)
     clearTimeout(subTimer)
     clearTimeout(goodTimer)
-    if (book && item && moved) save(true)
-    if (player.onTime === unsubTime) player.onTime = (t) => (now.time = t)
+    if (book && item && (moved || readMoved)) save(true)
     book?.destroy()
   })
 
@@ -1018,7 +1084,7 @@
     else if (e.key === 'PageUp' || e.key === (flow === 'vrl' ? 'ArrowRight' : 'ArrowLeft') || (flow === 'page' && e.key === 'ArrowUp')) page(-1)
     else return
     e.preventDefault() // 不然瀏覽器自己也會捲一次
-    markUser()
+    if (!native) markUser()
   }
 </script>
 
@@ -1256,7 +1322,7 @@
             <div class="opt">
               <span>存到手機<small>{offline ? '沒網路也能讀' : item.audio ? '連同有聲書一起存' : '存整本書'}</small></span>
               <button class="btn" onclick={toggleOffline} disabled={saving >= 0}>
-                {#if saving >= 0}<span class="cond">{saving}%</span>{:else if offline}<Icon name="trash" size={16} /> 移除{:else}<Icon name="save" size={16} /> 存下來{/if}
+                {#if saving >= 0}<span class="cond">{saving}%</span>{:else if offline || notice === newer}<Icon name="trash" size={16} /> 移除{:else}<Icon name="save" size={16} /> 存下來{/if}
               </button>
             </div>
           {/if}
