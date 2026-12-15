@@ -918,6 +918,12 @@
         if (!(await deleteShare(share.code))) throw new Error()
         share = null
       } else {
+        // 其他分頁可能已撤銷或重開分享，只有明確開啟才可建立新碼。
+        if (option !== 'enabled') {
+          const code = share?.code
+          share = await getShare(id)
+          if (!share || share.code !== code) return
+        }
         const marks = option === 'marks' ? !!checked : share?.marks ?? true
         share = await putShare(id, {
           marks,
