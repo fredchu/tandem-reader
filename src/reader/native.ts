@@ -93,7 +93,8 @@ export class NativeBackend implements Backend {
   }
   send(message: Message) {
     if (!this.initialized) this.startup.push(message)
-    else this.handler.postMessage(message)
+    // Svelte 的 $state 陣列是 Proxy，WebKit 的 postMessage 會把它整個鍵丟掉，先轉成純資料。
+    else this.handler.postMessage(JSON.parse(JSON.stringify(message)))
   }
   private control(message: Message) {
     if (this.waiting || !this.initialized) this.queue.push(message)

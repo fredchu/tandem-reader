@@ -178,3 +178,13 @@ test('Q-app-5：同書不同版本暫停時只送文字位置，不改原始位�
   assert.ok(!p.readPos('book', pos, same))
   assert.equal(messages.length, 3)
 })
+
+test('P1：送給 App 的訊息是純資料副本，Proxy 陣列不會在 postMessage 時消失', () => {
+  const { player: p, messages } = setup()
+  p.update(paused)
+  const cueMap = new Proxy<[number, number][]>([[0, 10], [10, 10]], {})
+  p.load({ ...load, cueMap })
+  const sent = messages.find(m => m.cmd === 'load')
+  assert.deepEqual(sent.cueMap, [[0, 10], [10, 10]])
+  assert.notEqual(sent.cueMap, cueMap)
+})
