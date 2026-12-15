@@ -9,6 +9,7 @@ const CODE = 'G'.repeat(22)
 function boot(entry: string, o: { meta?: string | null; bridge?: boolean } = {}) {
   const storage = new Map<string, string>()
   const listeners = new Map<string, Function[]>()
+  const reads: string[] = []
   const fetched: string[] = []
   const beacons: string[] = []
   let audios = 0
@@ -21,7 +22,8 @@ function boot(entry: string, o: { meta?: string | null; bridge?: boolean } = {})
     },
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     navigator: { userAgent: 'test', onLine: true, sendBeacon: (u: string) => { beacons.push(u); return true } },
-    localStorage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => { storage.set(k, v) } },
+    caches: { match: async (url: string) => { reads.push(url); return Response.json({ title: '書' }) } },
+    localStorage: { getItem: (k: string) => { reads.push(k); return storage.get(k) ?? null }, setItem: (k: string, v: string) => { storage.set(k, v) } },
     addEventListener: (name: string, fn: Function) => { listeners.set(name, [...(listeners.get(name) ?? []), fn]) },
     fetch: async (url: string) => { fetched.push(String(url)); return new Response('{}') },
     Audio: class { constructor() { audios++ } addEventListener() {} },
@@ -34,7 +36,7 @@ function boot(entry: string, o: { meta?: string | null; bridge?: boolean } = {})
   if (o.bridge) context.webkit = { messageHandlers: { tandemAudio: { postMessage: (m: unknown) => posted.push(m) } } }
   const src = buildSync({ stdin: { contents: entry, resolveDir: process.cwd() }, bundle: true, format: 'iife', globalName: 'mod', write: false })
   const fire = async (name: string) => { for (const fn of listeners.get(name) ?? []) await fn() }
-  return { storage, fetched, beacons, posted, fire, audios: () => audios, load: () => runInNewContext(src.outputFiles[0].text + ';mod', context) }
+  return { storage, reads, fetched, beacons, posted, fire, audios: () => audios, load: () => runInNewContext(src.outputFiles[0].text + ';mod', context) }
 }
 
 test('guestCode comes from the page meta and nothing else', () => {
@@ -109,4 +111,35 @@ test('guest mode ignores the iOS app bridge', () => {
   assert.deepEqual(guest.posted, [])
   const owner = boot(`export { native } from './src/reader/native.ts'`, { meta: null, bridge: true })
   assert.ok(owner.load().native, '登入版照舊接原生橋')
+})
+
+test('guest send rejects every method even under the current share', async () => {
+  const b = boot(`export * from './src/lib/api.ts'`)
+  const api = b.load()
+  for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
+    await assert.rejects(api.send(method, `/s/${CODE}/item`), /guest/)
+  }
+  assert.deepEqual(b.fetched, [])
+})
+
+test('guest getJson rejects double dots before fetch', async () => {
+  const b = boot(`export * from './src/lib/api.ts'`)
+  const api = b.load()
+  for (const path of ['../../api/me', 'a..b', '%2e%2E/item', '.%2e/item']) {
+    await assert.rejects(api.getJson(`/s/${CODE}/${path}`), /guest/)
+  }
+  assert.deepEqual(b.fetched, [])
+})
+
+test('guest cachedJson skips the owner cache', async () => {
+  const b = boot(`export * from './src/lib/api.ts'`)
+  assert.equal(await b.load().cachedJson('/api/item/book'), null)
+  assert.ok(!b.reads.includes('/api/item/book'))
+})
+
+test('guest localPos skips the owner position', () => {
+  const b = boot(`export * from './src/lib/api.ts'`)
+  b.storage.set('tandem:pos:book', JSON.stringify({ ch: 1, at: 2 }))
+  assert.equal(b.load().localPos('book'), null)
+  assert.ok(!b.reads.includes('tandem:pos:book'))
 })

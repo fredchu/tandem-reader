@@ -17,6 +17,7 @@ export async function getJson<T>(url: string): Promise<T> {
 
 // 離線優先：只看手機裡存過的那份（不碰網路），沒有就回 null
 export async function cachedJson<T>(url: string): Promise<T | null> {
+  if (guestCode) return null
   try {
     const r = await caches.match(url)
     return r ? ((await r.json()) as T) : null
@@ -27,7 +28,7 @@ export async function cachedJson<T>(url: string): Promise<T | null> {
 
 // 訪客模式一律不碰 /api/：Fred 已登入的瀏覽器打開分享網址時，伺服器擋不住，只能靠這裡不發
 function guard(url: string) {
-  if (guestCode && !url.startsWith(`/s/${guestCode}/`)) throw new Error('guest: ' + url)
+  if (guestCode && (!url.startsWith(`/s/${guestCode}/`) || /(?:\.|%2e){2}/i.test(url))) throw new Error('guest: ' + url)
 }
 
 export class HttpError extends Error {
@@ -53,7 +54,7 @@ export function plainError(e: unknown): { text: string; kind: 'offline' | 'missi
 }
 
 export async function send(method: string, url: string, body?: unknown) {
-  guard(url)
+  if (guestCode) throw new Error('guest: ' + url)
   const r = await fetch(url, {
     method,
     credentials: 'same-origin',
@@ -106,6 +107,7 @@ const PENDING = 'tandem:pending'
 const LOCAL = 'tandem:pos:'
 
 export function localPos(id: string): Pos | null {
+  if (guestCode) return null
   try {
     return JSON.parse(localStorage.getItem(LOCAL + id) ?? 'null')
   } catch {
