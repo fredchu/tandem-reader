@@ -11,6 +11,7 @@ import Database from 'better-sqlite3'
 import { marksBook } from './fixtures/marks-book.ts'
 import { htmlMarkIndex } from '../server/marks.ts'
 import { indexWords } from '../shared/mark-index.ts'
+import { GUEST_CSP, ROBOTS } from '../server/guest.ts'
 
 const LOGIN = { 'Tailscale-User-Login': 'a@example.com' }
 const ARTICLE = `---
@@ -159,19 +160,23 @@ sources:
     assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive')
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff')
     assert.equal(r.headers.get('referrer-policy'), 'no-referrer')
-    const csp = r.headers.get('content-security-policy') ?? ''
-    for (const d of ["default-src 'none'", "img-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'"]) assert.ok(csp.includes(d), d)
+    assert.equal(r.headers.get('content-security-policy'), GUEST_CSP)
     assert.match(r.headers.get('content-type') ?? '', /text\/html/)
-    assert.ok(body.includes('分享測試'))
-    assert.ok(body.includes('<mark'))
-    assert.ok(!body.includes('祕密備註'))
-    assert.ok(!body.includes('<script'))
+    assert.ok(body.includes(`<meta name="tandem-guest" content="${code}">`))
     assert.ok(body.includes('<meta name="robots" content="noindex, nofollow, noarchive">'))
-    assert.ok(body.includes(`/s/${code}/img/a.png`))
+    assert.ok(body.includes('分享測試'))
+    assert.ok(!body.includes('祕密備註'))
     assert.ok(!body.includes('/api/'), '分享頁不指回管理 API')
-    assert.ok(body.includes('查看原圖'))
-    assert.ok(!body.includes('news.example.com'), '個人連結拿掉')
-    assert.ok(body.includes('退訂'), '連結文字留著')
+    assert.ok(!body.includes('news.example.com'))
+    const md = await (await s.send(`/s/${code}/md`, 'GET', undefined, anon)).json()
+    assert.ok(md.html.includes(`/s/${code}/img/a.png`))
+    assert.ok(!md.html.includes('/api/'))
+    assert.ok(md.html.includes('查看原圖'))
+    assert.ok(!md.html.includes('news.example.com'), '個人連結拿掉')
+    assert.ok(md.html.includes('退訂'), '連結文字留著')
+    const marks = await (await s.send(`/s/${code}/marks`, 'GET', undefined, anon)).json()
+    assert.equal(marks.length, 2)
+    assert.ok(!JSON.stringify(marks).includes('祕密備註'))
   })
 
   await t.test('HEAD follows GET', async () => {
@@ -180,20 +185,22 @@ sources:
     assert.equal(r.headers.get('cache-control'), 'no-store')
   })
 
-  await t.test('notes on keeps the code and escapes the note', async () => {
+  await t.test('notes on keeps the code and sends the note as data', async () => {
     const again = await s.api(`/api/share/${md}`, 'PUT', { marks: true, notes: true, s2t: false })
     assert.equal(again.code, code)
+    const r = await s.send(`/s/${code}/marks`, 'GET', undefined, anon)
+    assert.match(r.headers.get('content-type') ?? '', /application\/json/)
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff')
+    assert.ok((await r.json()).some((m: any) => m.note === '祕密備註<script>"'))
     const body = await (await s.send(`/s/${code}`, 'GET', undefined, anon)).text()
-    assert.ok(body.includes('祕密備註'))
-    assert.ok(body.includes('&lt;script&gt;'))
-    assert.ok(!body.includes('<script'))
+    assert.ok(!body.includes('祕密備註'), '備註不進頁面與預覽')
   })
 
   await t.test('marks off hides marks and notes', async () => {
     await s.api(`/api/share/${md}`, 'PUT', { marks: false, notes: true, s2t: false })
-    const body = await (await s.send(`/s/${code}`, 'GET', undefined, anon)).text()
-    assert.ok(!body.includes('<mark'))
-    assert.ok(!body.includes('祕密備註'))
+    assert.deepEqual(await (await s.send(`/s/${code}/marks`, 'GET', undefined, anon)).json(), [])
+    assert.deepEqual((await (await s.send(`/s/${code}/item`, 'GET', undefined, anon)).json()).share, { marks: false, notes: false })
+    assert.ok(!(await (await s.send(`/s/${code}`, 'GET', undefined, anon)).text()).includes('祕密備註'))
     await s.api(`/api/share/${md}`, 'PUT', { marks: true, notes: false, s2t: false })
   })
 
@@ -249,7 +256,7 @@ sources:
   await t.test('robots.txt', async () => {
     const r = await s.send('/robots.txt', 'GET', undefined, anon)
     assert.equal(r.status, 200)
-    assert.match(await r.text(), /User-agent: \*\s+Disallow: \/\s*$/)
+    assert.equal(await r.text(), ROBOTS)
   })
 
   await t.test('non-md cannot be shared', async () => {
@@ -267,11 +274,11 @@ sources:
     const projected = await s.api(`/api/marks/${next}?s2t=0`)
     assert.deepEqual(projected.map((m: any) => m.unresolved).sort(), [false, true], '真的造出一筆找不到原位的劃線')
     await s.api(`/api/share/${md}`, 'PUT', { marks: true, notes: true, s2t: false })
-    const body = await (await s.send(`/s/${code}`, 'GET', undefined, anon)).text()
-    assert.equal(body.match(/<mark/g)?.length, 1, '只剩找得到位置的那段')
-    assert.ok(body.includes('祕密備註'), '帶備註確實開著')
-    assert.ok(!body.includes('失效劃線的備註'), '找不到原位的劃線，備註也不出現')
-    assert.ok(body.includes('這段已經整個換掉了'))
+    const marks = await (await s.send(`/s/${code}/marks`, 'GET', undefined, anon)).json()
+    assert.equal(marks.length, 1, '只剩找得到位置的那段')
+    assert.equal(marks[0].note, '祕密備註<script>"', '帶備註確實開著')
+    assert.ok(!JSON.stringify(marks).includes('失效劃線的備註'), '找不到原位的劃線，備註也不出現')
+    assert.ok((await (await s.send(`/s/${code}/md`, 'GET', undefined, anon)).json()).html.includes('這段已經整個換掉了'))
     const list = await s.api('/api/shares')
     assert.equal(list.length, 1)
     assert.equal(list[0].code, code)

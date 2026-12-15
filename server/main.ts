@@ -15,7 +15,8 @@ import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
 import { readMd, renderMd, imgFile, imageMap } from './md.ts'
 import { parseVtt } from '../shared/text.ts'
 import { deleteShare, latestItem, listShares, putShare, shareByCode, ShareError, shareFor, type Share } from './share.ts'
-import { notFoundPage, shareImages, sharePage } from './share-page.ts'
+import { guestArticle, notFoundPage, s2t, shareImages } from './share-page.ts'
+import { GUEST_CSP, ROBOTS, describe, firstImage, guestItem, guestMarks, guestPage } from './guest.ts'
 
 const cfg = loadConfig()
 const db = openDbs(cfg.dataDir)
@@ -591,7 +592,8 @@ app.put('/api/share/:id', async (c) => {
 app.delete('/api/shares/:code', (c) => c.json({ ok: deleteShare(db, c.get('user'), c.req.param('code')) }))
 app.get('/api/shares', (c) => c.json(listShares(db, c.get('user')).map((s) => shareView(s, s.latest))))
 
-// 免登入的只有 GET /s/<碼> 與 /s/<碼>/img/<檔名>：/s/ 不在 /api/* 底下，不經過登入檢查，這是刻意的
+// 免登入的只有 /s/ 底下的 GET：訪客頁、它的三個唯讀入口、本篇圖片、打包檔與兩個固定檔。
+// /s/ 不在 /api/* 底下，不經過登入檢查，這是刻意的；訪客只拿得到分享出去的那一篇
 const SHARE_HEADERS = {
   'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
   'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -608,16 +610,62 @@ function sharedArticle(code: string) {
   // 檔案在下次重掃前被刪掉或讀不到：當成不存在，不回 500
   try { return { s, v, doc: readMd(v.path) } } catch { return null }
 }
-app.get('/s/:code', async (c) => {
+const dist = resolve(process.env.TANDEM_DIST ?? 'dist')
+const guestJson = (c: Context, body: unknown) => c.body(JSON.stringify(body), 200, { ...SHARE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' })
+type Shared = NonNullable<ReturnType<typeof sharedArticle>>
+// 訪客看到的內文：同一份 HTML 給內文、劃線位置、預覽，三者才對得上
+function guestDoc(a: Shared) {
+  const html = renderMd(a.doc.body, cfg.images)
+  const convert = a.s.s2t ? s2t : null
+  return { html, convert, article: guestArticle(html, { code: a.s.code, domains: cfg.shareStripDomains, convert }) }
+}
+// 打包檔與兩個固定檔：只送 dist 裡真的存在的檔，絕不退回送 index.html
+const fixedFile = (name: string, type: string) => (c: Context) => {
+  const f = join(dist, name)
+  return existsSync(f) ? c.body(new Uint8Array(readFileSync(f)), 200, { ...SHARE_HEADERS, 'Content-Type': type }) : shareMissing(c)
+}
+app.get('/s/favicon.svg', fixedFile('favicon.svg', 'image/svg+xml'))
+app.get('/s/og.png', fixedFile('og.png', 'image/png'))
+app.get('/s/assets/*', (c) => {
+  // 看原始網址：只准一層、只准安全字元；編碼過的 ..、反斜線、空字元都進不來
+  const name = new URL(c.req.url).pathname.match(/^\/s\/assets\/([A-Za-z0-9][A-Za-z0-9._-]*)$/)?.[1]
+  if (!name || name.includes('..')) return shareMissing(c)
+  const f = join(dist, 'assets', name)
+  if (!existsSync(f) || !statSync(f).isFile()) return shareMissing(c)
+  return c.body(new Uint8Array(readFileSync(f)), 200, { ...SHARE_HEADERS, 'Content-Type': MIME[extname(f).toLowerCase()] ?? 'application/octet-stream' })
+})
+app.get('/s/:code', (c) => {
   const a = sharedArticle(c.req.param('code'))
   if (!a) return shareMissing(c)
-  const html = renderMd(a.doc.body, cfg.images)
-  // 改版後找不到原位的劃線跳過，不標錯位置
-  const marks = a.s.marks
-    ? (await projectedMarks(db, a.s.user, { item: a.v.id, images: cfg.images, s2t: a.s.s2t })).filter((m) => !m.unresolved).map((m) => ({ start: m.start, end: m.end, note: m.note }))
-    : null
-  const page = sharePage({ code: a.s.code, title: a.v.title, author: a.v.author || null, html, marks, notes: a.s.notes, s2t: a.s.s2t, stripDomains: cfg.shareStripDomains })
-  return c.body(page, 200, { ...SHARE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' })
+  const index = join(dist, 'index.html')
+  if (!existsSync(index)) return c.body('並讀還沒建置', 503, { ...SHARE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' })
+  const { html, convert, article } = guestDoc(a)
+  const title = convert ? convert(a.v.title) : a.v.title
+  const author = a.v.author ? (convert ? convert(a.v.author) : a.v.author) : ''
+  const allowed = shareImages(html), localized = Object.values(imageMap(cfg.images))
+  const page = guestPage(readFileSync(index, 'utf8'), {
+    code: a.s.code, publicBase: cfg.publicBase!, title, author,
+    description: describe(article.html, { title, domains: cfg.shareStripDomains, convert }),
+    image: firstImage(article.html, a.s.code, (n) => allowed.has(n) && localized.includes(n)),
+    locale: a.v.lang === 'en' ? 'en_US' : !a.s.s2t && JSON.parse(a.v.meta).simplified ? 'zh_CN' : 'zh_TW',
+  })
+  return c.body(page, 200, { ...SHARE_HEADERS, 'Content-Security-Policy': GUEST_CSP, 'Content-Type': 'text/html; charset=utf-8' })
+})
+app.get('/s/:code/item', (c) => {
+  const a = sharedArticle(c.req.param('code'))
+  return a ? guestJson(c, guestItem(a.v, a.s)) : shareMissing(c)
+})
+app.get('/s/:code/md', (c) => {
+  const a = sharedArticle(c.req.param('code'))
+  return a ? guestJson(c, { html: guestDoc(a).article.html }) : shareMissing(c)
+})
+app.get('/s/:code/marks', async (c) => {
+  const a = sharedArticle(c.req.param('code'))
+  if (!a) return shareMissing(c)
+  if (!a.s.marks) return guestJson(c, [])
+  const { convert, article } = guestDoc(a)
+  const rows = await projectedMarks(db, a.s.user, { item: a.v.id, images: cfg.images, s2t: a.s.s2t })
+  return guestJson(c, guestMarks(rows, article, { marks: a.s.marks, notes: a.s.notes, convert }))
 })
 app.get('/s/:code/img/:name', (c) => {
   const a = sharedArticle(c.req.param('code'))
@@ -628,12 +676,13 @@ app.get('/s/:code/img/:name', (c) => {
   if (!f) return shareMissing(c)
   return c.body(new Uint8Array(readFileSync(f)), 200, { ...SHARE_HEADERS, 'Content-Type': MIME[extname(f).toLowerCase()] ?? 'image/jpeg' })
 })
+app.get('/s', (c) => shareMissing(c))
 app.get('/s/*', (c) => shareMissing(c))
+app.all('/s', (c) => c.body(null, 405, { ...SHARE_HEADERS, Allow: 'GET, HEAD' }))
 app.all('/s/*', (c) => c.body(null, 405, { ...SHARE_HEADERS, Allow: 'GET, HEAD' }))
-app.get('/robots.txt', (c) => c.body('User-agent: *\nDisallow: /\n', 200, { 'Content-Type': 'text/plain; charset=utf-8' }))
+app.get('/robots.txt', (c) => c.body(ROBOTS, 200, { 'Content-Type': 'text/plain; charset=utf-8' }))
 
 // ---------- 前端 ----------
-const dist = resolve(process.env.TANDEM_DIST ?? 'dist')
 app.get('*', (c) => {
   let p = safeDecode(c.req.path)
   if (p === null || p.includes('..')) return c.text('', 400)

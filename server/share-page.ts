@@ -1,5 +1,5 @@
 import { Converter } from 'opencc-js'
-import { parseHtmlTree, type Node } from './marks.ts'
+import { htmlMarkIndex, parseHtmlTree, type Node } from './marks.ts'
 import { docText } from './epub.ts'
 import { indexTree } from '../shared/mark-index.ts'
 
@@ -15,7 +15,7 @@ const DROP_ATTR = /^(on|xmlns)|^(src|srcset|href|xlink:href|action|formaction|po
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif)$/i
 const LOCAL_IMG = /^\/api\/img\/([^"/?#]+)$/
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-const s2t = Converter({ from: 'cn', to: 'twp' })
+export const s2t = Converter({ from: 'cn', to: 'twp' })
 // 解析器已把實體還原；再去掉控制字元與空白：java\tscript: 也要認得出來
 const urlOf = (v: unknown) => typeof v === 'string' ? v.replace(/[\u0000- \u007f-\u009f]/g, '') : ''
 const textOf = (n: Node): string => n.tag === '#text' ? n.text : n.children.map(textOf).join('')
@@ -52,11 +52,14 @@ type Point = { o: number; off: number }
 const before = (a: Point, b: Point) => a.o < b.o || (a.o === b.o && a.off <= b.off)
 
 // 判斷與輸出都在同一棵解析樹上做：判斷看到的屬性就是會輸出的屬性，不會被藏在別的屬性值裡的字騙
-function serialize(html: string, o: { marks: Mark[]; notes: boolean; convert: ((s: string) => string) | null; code: string | null; domains: string[] }) {
+// guest：訪客閱讀器用。輸出原文（簡轉繁交給前端做），位置照 convert 數；連結一律補 noreferrer
+function serialize(html: string, o: { marks: Mark[]; notes: boolean; convert: ((s: string) => string) | null; code: string | null; domains: string[]; guest?: boolean }) {
   const root = parseHtmlTree(html)
   const domains = o.domains.map((d) => d.trim().toLowerCase()).filter(Boolean)
   const text = (n: Node) => o.convert ? o.convert(n.text) : n.text
-  const { T, nodes, ni, off } = indexTree(root, { children: (n) => n.children, tag: (n) => n.tag, attr: (n, k) => n.attrs[k] ?? null, text })
+  const ix = indexTree(root, { children: (n) => n.children, tag: (n) => n.tag, attr: (n, k) => n.attrs[k] ?? null, text })
+  const { T, nodes, ni, off } = ix
+  const emitted = new Set<Node>()
   // 每個文字節點依文件順序編號，劃線的起訖點換成（第幾個文字節點, 節點內位置）
   const order = new Map<Node, number>()
   const walk = (n: Node) => { if (n.tag === '#text') order.set(n, order.size); else n.children.forEach(walk) }
@@ -71,8 +74,9 @@ function serialize(html: string, o: { marks: Mark[]; notes: boolean; convert: ((
     .sort((a, b) => a.from.o - b.from.o || a.from.off - b.from.off)
   const out: string[] = []
   const textNode = (n: Node, plain: boolean) => {
-    const s = text(n), at = order.get(n)!
+    const s = o.guest ? n.text : text(n), at = order.get(n)!
     if (plain) return void out.push(esc(s))
+    emitted.add(n)
     const cuts = new Set([0, s.length])
     for (const r of ranges) {
       if (r.from.o === at) cuts.add(r.from.off)
@@ -110,13 +114,16 @@ function serialize(html: string, o: { marks: Mark[]; notes: boolean; convert: ((
       if (!o.code) { if (local || remote) out.push(`<img src="${esc(src)}"${attrs(n)}>`) }
       else if (local) out.push(`<img src="${esc(`/s/${o.code}/img/${local}`)}"${attrs(n)}>`)
       // 外部圖不載入：換成「查看原圖」；已在連結裡就只留字，不做巢狀連結
-      else if (remote) out.push(inLink ? '〔圖片〕' : `<a href="${esc(src)}" target="_blank" rel="noreferrer noopener">查看原圖</a>`)
+      // 插進去的字包 data-ui：前端數字時跳過，劃線位置才不會被推開
+      else if (remote) out.push(inLink ? '<span data-ui>〔圖片〕</span>' : `<a data-ui href="${esc(src)}" target="_blank" rel="noreferrer noopener">查看原圖</a>`)
       return
     }
     if (n.tag === 'a' && n.attrs.href !== undefined) {
       const href = urlOf(n.attrs.href)
       if (inLink || personal(href, textOf(n), domains)) return kids(inLink, ui)
-      out.push(`<a href="${esc(href)}"${attrs(n)}>`)
+      out.push(o.guest
+        ? `<a href="${esc(href)}"${attrs({ ...n, attrs: Object.fromEntries(Object.entries(n.attrs).filter(([k]) => !/^(target|rel)$/i.test(k))) })} target="_blank" rel="noreferrer noopener">`
+        : `<a href="${esc(href)}"${attrs(n)}>`)
       kids(true, ui)
       return void out.push('</a>')
     }
@@ -127,7 +134,7 @@ function serialize(html: string, o: { marks: Mark[]; notes: boolean; convert: ((
   }
   // 最外層是解析時包的 <tandem-root>，不輸出
   for (const c of root.children) c.children.forEach((n) => node(n, false, false))
-  return out.join('')
+  return { html: out.join(''), ix, emitted }
 }
 
 // 解析不了的文章：只送純文字段落，不帶任何標籤、連結、圖片、劃線
@@ -140,10 +147,42 @@ function plainText(html: string, convert: ((s: string) => string) | null) {
 
 export function stripPersonalLinks(html: string, domains: string[]): string {
   try {
-    return serialize(html, { marks: [], notes: false, convert: null, code: null, domains })
+    return serialize(html, { marks: [], notes: false, convert: null, code: null, domains }).html
   } catch {
     return plainText(html, null)
   }
+}
+
+// 訪客閱讀器的內文：消毒規則同分享頁，輸出原文。T 是原始 HTML 依 convert 數出來的字；
+// at(start, end) 把 T 上的位置換成「送出去那份 HTML」上前端會數到的位置，對不上回 null
+export function guestArticle(html: string, o: { code: string; domains: string[]; convert: ((s: string) => string) | null }) {
+  let r: ReturnType<typeof serialize>
+  try {
+    r = serialize(html, { marks: [], notes: false, convert: o.convert, code: o.code, domains: o.domains, guest: true })
+  } catch {
+    return { html: plainText(html, null), T: '', at: (_start: number, _end: number): [number, number] | null => null }
+  }
+  const { ix, emitted } = r
+  // 留下來的字依序串起來，記住每個原始位置在新串裡第幾個；被丟掉的字記 -1
+  const to = new Int32Array(ix.T.length)
+  let kept = ''
+  for (let k = 0; k < ix.T.length; k++) {
+    if (emitted.has(ix.nodes[ix.ni[k]])) { to[k] = kept.length; kept += ix.T[k] } else to[k] = -1
+  }
+  let T1: string | null
+  try { T1 = htmlMarkIndex(r.html, o.convert ?? undefined).T } catch { T1 = null }
+  const at = (start: number, end: number): [number, number] | null => {
+    if (T1 === null || !(Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end <= ix.T.length)) return null
+    const q = ix.T.slice(start, end)
+    if (T1 === kept) {
+      const a = to[start], b = to[end - 1]
+      return a >= 0 && b - a === end - start - 1 && T1.slice(a, b + 1) === q ? [a, b + 1] : null
+    }
+    // 重新解析後數法不同（例如連結拿掉後註腳上標改算進來）：用引文找，只認唯一一處
+    const k = T1.indexOf(q)
+    return k >= 0 && T1.indexOf(q, k + 1) < 0 ? [k, k + q.length] : null
+  }
+  return { html: r.html, T: ix.T, at }
 }
 
 export function shareImages(html: string): Set<string> {
@@ -199,7 +238,7 @@ export function sharePage(o: { code: string; title: string; author: string | nul
   const convert = o.s2t ? s2t : null
   let content: string
   try {
-    content = serialize(o.html, { marks: o.marks ?? [], notes: o.marks !== null && o.notes, convert, code: o.code, domains: o.stripDomains ?? [] })
+    content = serialize(o.html, { marks: o.marks ?? [], notes: o.marks !== null && o.notes, convert, code: o.code, domains: o.stripDomains ?? [] }).html
   } catch {
     content = plainText(o.html, convert)
   }
