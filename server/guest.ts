@@ -113,25 +113,70 @@ export function guestMarks(rows: Stored[], chapters: Map<number, GuestChapter>, 
 // 書裡的路徑（壓縮檔內）：正規化後跳出書根、絕對路徑、帶協定的一律不給網址
 export const safeBookPath = (p: string) => !(p.startsWith('..') || p.startsWith('/') || p.includes('://') || p.includes('\\') || p === '.' || p === '')
 
+// 碼點超出範圍或是代理區：換成 U+FFFD，不要讓整章壞掉
+const cp = (n: number) => (n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '�')
 const decodeEntities = (v: string) => v
-  .replace(/&#x([0-9a-f]+);?/gi, (_m, h) => String.fromCodePoint(parseInt(h, 16)))
-  .replace(/&#(\d+);?/g, (_m, d) => String.fromCodePoint(Number(d)))
+  .replace(/&#x([0-9a-f]+);?/gi, (_m, h) => cp(parseInt(h, 16)))
+  .replace(/&#(\d+);?/g, (_m, d) => cp(Number(d)))
   .replace(/&(amp|quot|apos|lt|gt|colon|sol|period|tab|newline);/gi, (_m, n: string) => ({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', colon: ':', sol: '/', period: '.', tab: '\t', newline: '\n' } as Record<string, string>)[n.toLowerCase()])
-// 會讓瀏覽器去抓東西、又不在白名單的屬性：整個拿掉
-const FETCH_ATTR = /^(srcset|imagesrcset|background|lowsrc|dynsrc|longdesc|ping|data|codebase|archive|manifest|action|formaction|icon|values|from|to|by)$/i
-const OPEN_TAG = /<([a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/iy
-const CLOSE_TAG = /<\/([a-z][^\s/>]*)\s*>/iy
-// 整個拿掉的標籤（不留內容的另外處理）
-const DROP_TAG = /^(link|animate|animatemotion|animatetransform|set|frame|frameset|meta|base)$/i
-// 瀏覽器當純文字讀的標籤：改成 span，兩邊才會切出同樣的標籤（字照留，劃線位置不變）
-const RAW_TAG = /^(title|textarea|xmp|noembed|noframes|noscript|plaintext|iframe)$/i
-// 從頭往後一段一段讀，只輸出認得的標籤和文字：註解只在文字裡認、不成標籤的 < 一律變 &lt;，
-// 瀏覽器讀到的標籤就是這裡檢查過的那些。sanitizeDoc 只改雙引號的網址，這裡再擋單引號、沒引號、實體編碼、srcset、style 裡的 url
+
+// 只輸出白名單裡的標籤：書會用到的排版、表格、ruby、SVG、MathML。不在名單的標籤拿掉、裡面的字照留（劃線位置不變）
+const TAGS = new Set(`a abbr address article aside b bdi bdo big blockquote br caption center cite code col colgroup dd del dfn div dl dt em figcaption figure font footer h1 h2 h3 h4 h5 h6 header hgroup hr i img ins kbd li main mark nav ol p pre q rb rp rt rtc ruby s samp section small span strike strong sub sup table tbody td template tfoot th thead time tr tt u ul var wbr
+svg g path rect circle ellipse line polyline polygon text tspan textpath image use defs symbol clippath lineargradient radialgradient stop marker pattern mask desc
+math mi mn mo ms mtext mspace mrow mfrac msqrt mroot msub msup msubsup munder mover munderover mtable mtr mtd mstyle mpadded mphantom menclose semantics annotation`.split(/\s+/))
+// 瀏覽器當純文字讀的標籤：改成 span，兩邊才會切出同樣的標籤（字照留）
+const RAW_TAG = new Set(['title', 'textarea', 'xmp', 'noembed', 'noframes', 'noscript', 'plaintext', 'iframe'])
+// 連內容一起拿掉：內容不是給人讀的字，劃線索引本來就跳過
+const DROP_WITH_BODY = new Set(['script', 'style'])
+// 白名單屬性（網址類另外檢查）；data-、aria- 開頭的照留
+const ATTRS = new Set(`class id title lang xml:lang dir style alt width height colspan rowspan span align valign start reversed type value role epub:type datetime cite abbr scope headers
+href xlink:href src poster
+xmlns xmlns:xlink xmlns:epub viewbox preserveaspectratio d x y x1 x2 y1 y2 cx cy r rx ry points transform fill stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray opacity fill-opacity stroke-opacity fill-rule clip-rule font-size font-family font-weight font-style text-anchor dominant-baseline dx dy rotate offset stop-color stop-opacity gradientunits gradienttransform patternunits markerwidth markerheight refx refy orient
+mathvariant mathsize displaystyle scriptlevel display stretchy fence separator lspace rspace accent accentunder linethickness columnalign rowalign encoding`.split(/\s+/))
+
+type Tag = { end: boolean; name: string; attrs: [string, string | undefined][]; self: boolean; next: number } | null
+// 照 HTML5 的讀法逐字讀一個標籤：只有等號後第一個字是引號才算引號值；沒引號的值遇空白或 > 結束，裡面的引號是普通字。
+// 讀到結尾還沒結束的標籤，瀏覽器整個丟掉：回 null
+function readTag(html: string, i: number): Tag {
+  const end = html[i + 1] === '/'
+  let j = i + (end ? 2 : 1)
+  const ws = (c: string | undefined) => c === ' ' || c === '\t' || c === '\n' || c === '\f' || c === '\r'
+  let name = ''
+  while (j < html.length && !ws(html[j]) && html[j] !== '/' && html[j] !== '>') name += html[j++]
+  const attrs: [string, string | undefined][] = []
+  let self = false
+  for (;;) {
+    while (j < html.length && (ws(html[j]) || html[j] === '/')) { self = html[j] === '/'; j++ }
+    if (j >= html.length) return null
+    if (html[j] === '>') return { end, name: name.toLowerCase(), attrs, self, next: j + 1 }
+    self = false
+    let key = html[j++]
+    while (j < html.length && !ws(html[j]) && html[j] !== '/' && html[j] !== '>' && html[j] !== '=') key += html[j++]
+    while (j < html.length && ws(html[j])) j++
+    if (html[j] !== '=') { attrs.push([key.toLowerCase(), undefined]); continue }
+    j++
+    while (j < html.length && ws(html[j])) j++
+    let v = ''
+    if (html[j] === '"' || html[j] === "'") {
+      const q = html[j++]
+      const k = html.indexOf(q, j)
+      if (k < 0) return null
+      v = html.slice(j, k); j = k + 1
+    } else {
+      while (j < html.length && !ws(html[j]) && html[j] !== '>') v += html[j++]
+    }
+    attrs.push([key.toLowerCase(), v])
+  }
+}
+
+// 訪客電子書的一章：從頭往後讀，只輸出白名單標籤、白名單屬性和文字。註解只在文字裡認，不成標籤的 < 變 &lt;，
+// 瀏覽器讀到的標籤就是這裡檢查過的那些。網址類屬性只准指到這個分享底下（a 另外准外連與錨點）
 export function guestBookHtml(html: string, code: string) {
   const mine = `/s/${code}/`
   // 只認安全字元：沒有 &（實體）、引號、空白、..
   const inShare = (v: string) => v.startsWith(mine) && /^[A-Za-z0-9/_.%~-]+(\?[A-Za-z0-9=._-]*)?$/.test(v) && !/\.\.|%2e|%5c/i.test(v)
   const attr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const lower = html.toLowerCase()
   let out = ''
   let i = 0
   while (i < html.length) {
@@ -139,37 +184,46 @@ export function guestBookHtml(html: string, code: string) {
     if (lt < 0) { out += html.slice(i); break }
     out += html.slice(i, lt)
     i = lt
-    if (html.startsWith('<!--', i)) { const e = html.indexOf('-->', i + 4); i = e < 0 ? html.length : e + 3; continue }
-    if (html[i + 1] === '!' || html[i + 1] === '?') { const e = html.indexOf('>', i); i = e < 0 ? html.length : e + 1; continue }
-    CLOSE_TAG.lastIndex = i
-    const close = CLOSE_TAG.exec(html)
-    if (close) {
-      const name = close[1].toLowerCase()
-      i = CLOSE_TAG.lastIndex
-      if (!DROP_TAG.test(name)) out += `</${RAW_TAG.test(name) ? 'span' : name}>`
+    if (html.startsWith('<!--', i)) {
+      // <!--> 與 <!---> 也算結束
+      if (html[i + 4] === '>') { i += 5; continue }
+      if (html.startsWith('->', i + 4)) { i += 6; continue }
+      const e1 = html.indexOf('-->', i + 4), e2 = html.indexOf('--!>', i + 4)
+      const e = e1 < 0 ? e2 : e2 < 0 ? e1 : Math.min(e1, e2)
+      i = e < 0 ? html.length : e + (e === e2 ? 4 : 3)
       continue
     }
-    OPEN_TAG.lastIndex = i
-    const m = OPEN_TAG.exec(html)
-    if (!m) { out += '&lt;'; i++; continue }
-    i = OPEN_TAG.lastIndex
-    const name = m[1].toLowerCase()
-    // style、script 的內容瀏覽器不當標籤讀：連內容一起拿掉（樣式另外從 inline 送、已經過 guardCss）
-    if (name === 'style' || name === 'script') {
-      const e = html.toLowerCase().indexOf(`</${name}`, i)
-      i = e < 0 ? html.length : (html.indexOf('>', e) + 1 || html.length)
+    const c = html[i + 1] ?? ''
+    if (c === '!' || c === '?' || (c === '/' && !/[a-z]/i.test(html[i + 2] ?? ''))) {
+      // 宣告、處理指令、怪的結束標籤：瀏覽器當註解讀到下一個 >
+      if (c === '/' && html[i + 2] === '>') { i += 3; continue }
+      const e = html.indexOf('>', i)
+      i = e < 0 ? html.length : e + 1
       continue
     }
-    if (DROP_TAG.test(name) || !/^[a-z][a-z0-9:-]*$/.test(name)) continue
-    const body = m[2].replace(/\/\s*$/, '')
-    const self = /\/\s*$/.test(m[2])
+    if (!/[a-z]/i.test(c) && c !== '/') { out += '&lt;'; i++; continue }
+    const t = readTag(html, i)
+    if (!t) break
+    i = t.next
+    if (!t.end && DROP_WITH_BODY.has(t.name)) {
+      // 瀏覽器要讀到 </style 後面接空白、/ 或 > 才算結束；沒結束就到章尾
+      const re = new RegExp(`</${t.name}[\\t\\n\\f\\r />]`, 'g')
+      re.lastIndex = i
+      const m = re.exec(lower)
+      if (!m) break
+      const close = readTag(html, m.index)
+      if (!close) break
+      i = close.next
+      continue
+    }
+    const name = RAW_TAG.has(t.name) ? 'span' : t.name
+    if (!TAGS.has(name)) continue
+    if (t.end) { out += `</${name}>`; continue }
     const attrs: string[] = []
     let external = false
-    for (const a of body.matchAll(/([^\s"'<>\/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) {
-      const key = a[1].toLowerCase()
-      if (!/^[a-z_:][a-z0-9_.:-]*$/.test(key) || FETCH_ATTR.test(key) || /^on/.test(key)) continue
-      if (a[2] === undefined) { attrs.push(key); continue }
-      const raw = a[2].replace(/^["']|["']$/g, '')
+    for (const [key, raw] of t.attrs) {
+      if (!(ATTRS.has(key) || /^(data|aria)-[a-z0-9_.-]+$/.test(key))) continue
+      if (raw === undefined) { attrs.push(key); continue }
       const v = decodeEntities(raw).replace(/[\t\n\r]/g, '').trim()
       // 輸出的是這裡解過再跳脫的值，瀏覽器看到的就是這裡檢查的；解不開的實體會變成字面上的 &
       if (/url\s*\(|image-set|@import|expression/i.test(v) || (key === 'style' && /\\|&/.test(v))) continue
@@ -184,11 +238,10 @@ export function guestBookHtml(html: string, code: string) {
         if (inShare(v)) attrs.push(`${key}="${v}"`)
         continue
       }
-      if (key === 'target' || key === 'rel') continue
       attrs.push(`${key}="${attr(v)}"`)
     }
     if (external) attrs.push('target="_blank"', 'rel="noreferrer noopener"')
-    out += `<${RAW_TAG.test(name) ? 'span' : name}${attrs.map((x) => ' ' + x).join('')}${self ? ' /' : ''}>`
+    out += `<${name}${attrs.map((x) => ' ' + x).join('')}${t.self ? ' /' : ''}>`
   }
   return out
 }

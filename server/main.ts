@@ -625,6 +625,8 @@ function guestDoc(a: Shared) {
 // 訪客 epub 的一章：跟 /api/doc 同一個 sanitizeDoc，只把網址換到這個分享底下；跳出書根的路徑不給網址。
 // 字一個都沒動，劃線位置跟登入版一樣。讀檔、解析出錯就丟例外，呼叫端回 404
 const DROP_URL = '\u0001drop'
+// 書裡寫的相對網址 → 書內路徑；/ 開頭（含 //）或帶協定的，在接路徑之前就丟掉，不包成 /s/<碼>/file/...
+const bookRef = (dir: string, u: string) => /^\s*(\/|\\|[a-z][a-z0-9+.-]*:)/i.test(u) ? null : posix.normalize(posix.join(dir, u))
 async function guestChapterDoc(a: Shared, n: number) {
   const m = JSON.parse(a.v.meta)
   const ch = m.chapters?.[n]
@@ -636,8 +638,17 @@ async function guestChapterDoc(a: Shared, n: number) {
   const hrefs: string[] = m.chapters.map((x: any) => x.href)
   const doc = sanitizeDoc(buf.toString('utf8'), ch.href, file, (h) => { const i = hrefs.indexOf(h); return i < 0 ? null : i })
   const html = guestBookHtml(doc.html.replace(new RegExp(`\\s[^\\s"'<>/=]+="${DROP_URL}"`, 'g'), ''), a.s.code)
-  const inline = guardCss(doc.inline.map((css) => scopeCss(css, SCOPE, (u) => file(posix.normalize(posix.join(posix.dirname(ch.href), u))))).join('\n'), a.s.code)
-  const styles = doc.styles.filter((p) => safeBookPath(posix.normalize(p))).map((p) => `${base}/css/${encodePath(posix.normalize(p))}?r=${CSS_REV}`)
+  const ref = (u: string) => { const p = bookRef(posix.dirname(ch.href), u); return p === null ? DROP_URL : file(p) }
+  const inline = guardCss(doc.inline.map((css) => scopeCss(css, SCOPE, ref)).join('\n'), a.s.code)
+  // 樣式表：sanitizeDoc 已經把 href 接成書內路徑，看不出原本是不是 / 開頭；再照它的讀法讀一次原始 href，絕對網址的丟掉
+  const absolute = new Set<string>()
+  for (const l of buf.toString('utf8').matchAll(/<link[^>]+>/gi)) {
+    const href = l[0].match(/href="([^"]+)"/i)?.[1]
+    if (href && /stylesheet/i.test(l[0]) && /^\s*(\/|\\|[a-z][a-z0-9+.-]*:)/i.test(href)) {
+      try { absolute.add(posix.join(posix.dirname(ch.href), decodeURIComponent(href))) } catch { /* sanitizeDoc 已經會拋錯 */ }
+    }
+  }
+  const styles = doc.styles.filter((p) => !absolute.has(p) && safeBookPath(posix.normalize(p))).map((p) => `${base}/css/${encodePath(posix.normalize(p))}?r=${CSS_REV}`)
   return { html, styles, inline, bodyClass: doc.bodyClass }
 }
 // 訪客 epub 的錯誤一律回同一個 404：壞編碼、書檔毀損、讀檔拋錯都不准 500
@@ -717,11 +728,11 @@ app.get('/s/:code/css/*', guestSafe(async (c, a) => {
   let css = buf.toString('utf8')
   // @import 必須在最前面，包進範圍會失效：先展開（只展開一層），比照 /api/css
   for (const im of [...css.matchAll(/@import\s+(?:url\()?['"]?([^'")]+)['"]?\)?[^;]*;/gi)]) {
-    const sp = posix.normalize(posix.join(posix.dirname(p), im[1]))
-    const sub = safeBookPath(sp) ? await readEntry(a.v.path, sp) : null
+    const sp = bookRef(posix.dirname(p), im[1])
+    const sub = sp !== null && safeBookPath(sp) ? await readEntry(a.v.path, sp) : null
     css = css.replace(im[0], sub ? sub.toString('utf8') : '')
   }
-  const file = (u: string) => { const q = posix.normalize(posix.join(posix.dirname(p), u)); return safeBookPath(q) ? `/s/${a.s.code}/file/${encodePath(q)}` : DROP_URL }
+  const file = (u: string) => { const q = bookRef(posix.dirname(p), u); return q !== null && safeBookPath(q) ? `/s/${a.s.code}/file/${encodePath(q)}` : DROP_URL }
   return c.body(guardCss(scopeCss(css, SCOPE, file), a.s.code), 200, { ...SHARE_HEADERS, 'Content-Type': 'text/css; charset=utf-8' })
 }))
 app.get('/s/:code/file/*', guestSafe(async (c, a) => {
@@ -733,7 +744,7 @@ app.get('/s/:code/file/*', guestSafe(async (c, a) => {
 app.get('/s/:code/cover', guestSafe(async (c, a) => {
   if (a.v.kind !== 'epub' || !a.v.cover) return shareMissing(c)
   const buf = await readEntry(a.v.path, a.v.cover)
-  return buf ? c.body(new Uint8Array(buf), 200, { ...BOOK_FILE_HEADERS, 'Content-Type': MIME[extname(a.v.cover).toLowerCase()] ?? 'application/octet-stream' }) : shareMissing(c)
+  return buf ? c.body(new Uint8Array(buf), 200, { ...BOOK_FILE_HEADERS, 'Content-Type': bookMime(a.v.cover) }) : shareMissing(c)
 }))
 app.get('/s/:code/marks', guestSafe(async (c, a) => {
   if (!a.s.marks) return guestJson(c, [])

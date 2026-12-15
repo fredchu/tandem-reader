@@ -84,17 +84,79 @@ test('guest book html: comments, raw-text tags and entities cannot hide a real t
 })
 
 test('guest book html: comment markers inside attributes and stray < cannot smuggle a tag', () => {
-  const html = [
-    `<p title="<!--">一</p><img src=../../api/img/a.png><p title="-->">二</p>`,
-    `<p>三 < 四 <img src='../../api/img/b.png' a='x>五</p>`,
-    `<p data-x="<style>">六</p><img src=../../api/img/c.png><p>七</p>`,
-  ].join('')
+  const cases: [string, string[]][] = [
+    [`<p title="<!--">一</p><img src=../../api/img/a.png><p title="-->">二</p>`, ['一', '二']],
+    [`<p data-x="<style>">六</p><img src=../../api/img/c.png><p>七</p>`, ['六', '七']],
+    // 引號沒關：瀏覽器把到章尾的東西都當成這個標籤、整個丟掉；這裡也一樣，後面的字不出現
+    [`<p>三 < 四 <img src='../../api/img/b.png' a='x>五</p><p>後面</p>`, ['三', '四']],
+  ]
+  for (const [html, words] of cases) {
+    const out = guestBookHtml(html, code)
+    noEscape(out)
+    for (const w of words) assert.ok(out.includes(w), `${w}: ${out}`)
+  }
+  assert.ok(!guestBookHtml(cases[2][0], code).includes('後面'))
+})
+
+// verifier review-epub.md 的實際攻擊字串：瀏覽器真的打出 /api/ 或拼回危險標籤的那幾個
+const realTags = (out: string) => (out.match(/<[^>]*>/g) ?? []).map((t) => t.replace(/="[^"]*"/g, '=""'))
+const noEscape = (out: string) => {
+  for (const t of realTags(out)) {
+    assert.match(t, /^<\/?[a-z][a-z0-9:-]*(\s[a-z_:][a-z0-9_.:-]*="")*\s?\/?>$/i, `標籤要整齊：${t} in ${out}`)
+    assert.ok(!/^<\/?(script|style|meta|base|link|embed|object|iframe|form|frame|frameset)\b/i.test(t), `危險標籤：${t} in ${out}`)
+  }
+  assert.ok([...out.matchAll(/\s(?:src|href|xlink:href|poster)="([^"]*)"/g)].every((m) => m[1].startsWith(`/s/${code}/`) || m[1].startsWith('#') || /^(https?:|mailto:)/.test(m[1])), out)
+  // 屬性值裡的 > 都跳脫過了，所以 <...> 就是真的標籤；只看標籤裡面
+  for (const t of out.match(/<[^>]*>/g) ?? []) assert.ok(!/\/api/.test(t), `${t} in ${out}`)
+}
+
+test('review B1: a stray quote inside an unquoted attribute cannot hide the next attribute', () => {
+  for (const html of [
+    `<p>第零章</p><img alt=x" src=/api/library?via=unquoted-dquote>`,
+    `<img alt=x' src=/api/library>`,
+    `<p title=x" style=background-image:url(/api/library)>hi</p>`,
+    `<svg><image a=x" href=/api/library /></svg>`,
+    `<svg><use a=x" href=/api/library /></svg>`,
+  ]) {
+    const out = guestBookHtml(html, code)
+    noEscape(out)
+  }
+  // 照瀏覽器的讀法：沒引號的值裡的引號是普通字，後面合法的 src 照留
+  assert.ok(guestBookHtml(`<img alt=x" src="/s/${code}/file/OPS/a.png">`, code).includes(`src="/s/${code}/file/OPS/a.png"`))
+})
+
+test('review B2: </style x> and an unclosed <style> are removed with their content', () => {
+  for (const html of [
+    `<p>甲</p><style>.bk{background-image:url(/api/library?via=style-close-attr)}</style x><p>乙</p>`,
+    `<p>甲</p><style>body{background-image:url(/api/library?via=style-unclosed)}`,
+    `<p>甲</p><STYLE media=x>.a{b:url(/api/x)}</STYLE ><p>乙</p>`,
+  ]) {
+    const out = guestBookHtml(html, code)
+    noEscape(out)
+    assert.ok(!out.includes('api'), `${html} → ${out}`)
+    assert.ok(out.includes('甲'))
+  }
+})
+
+test('review B3: comments cannot splice script, meta or embed back together', () => {
+  const html = `<p>第四章</p><scr<!--x-->ipt>window.__x=1</scr<!--x-->ipt><me<!--x-->ta http-equiv="refresh" content="0;url=/api/library"><em<!--x-->bed a=x" src=/api/library>`
   const out = guestBookHtml(html, code)
-  const tags = (out.match(/<[^>]*>/g) ?? []).map((t) => t.replace(/="[^"]*"/g, '=""'))
-  assert.ok(tags.every((t) => /^<\/?[a-z][a-z0-9-]*(\s[^\s=<>"]+="")*\s?\/?>$/i.test(t)), `每個標籤都是整齊的：${out}`)
-  assert.ok(tags.every((t) => !t.includes('api/')), out)
-  // 文字一個都不少
-  for (const w of ['一', '二', '三', '四', '六', '七']) assert.ok(out.includes(w), w)
+  noEscape(out)
+  assert.ok(!/<(script|meta|embed)/i.test(out), out)
+  assert.ok(!out.includes('/api/library') || !realTags(out).some((t) => /url|src/.test(t)), out)
+})
+
+test('review N1: out-of-range character references do not break the chapter', () => {
+  const out = guestBookHtml('<p title="&#99999999;">第三章合法內容</p><p title="&#x110000;">二</p><p title="&#xD800;">三</p>', code)
+  assert.ok(out.includes('第三章合法內容') && out.includes('二') && out.includes('三'))
+})
+
+test('allowlist: unknown tags lose the tag but keep their words; known book tags stay', () => {
+  const html = `<section class="c"><h2 id="a-1">標題</h2><p>一<ruby>漢<rt>han</rt></ruby><video src="/s/${code}/file/v.mp4">影片字</video><object>物件字</object><custom-x>自訂字</custom-x><template><img src="/s/${code}/file/t.png"></template></p><table><tr><td colspan="2">格</td></tr></table><a role="doc-noteref" epub:type="noteref" href="#a-2">1</a><span data-ch="3">章</span></section>`
+  const out = guestBookHtml(html, code)
+  for (const keep of ['<section class="c">', '<h2 id="a-1">', '<ruby>', '<rt>', '<td colspan="2">', 'role="doc-noteref"', 'epub:type="noteref"', 'data-ch="3"', '<template>']) assert.ok(out.includes(keep), `${keep}: ${out}`)
+  for (const drop of ['<video', '<object', '<custom-x']) assert.ok(!out.includes(drop), `${drop}: ${out}`)
+  for (const w of ['影片字', '物件字', '自訂字']) assert.ok(out.includes(w), w)
 })
 
 test('guest css drops every url that could leave this share', () => {
@@ -158,10 +220,10 @@ function book() {
 <item id="css" href="style.css" media-type="text/css"/>
 </manifest><spine><itemref idref="c0"/><itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/></spine></package>`,
     'OPS/c0.xhtml': '<html><head><title>封面</title></head><body><h1>封面</h1></body></html>',
-    'OPS/c1.xhtml': `<html><head><link rel="stylesheet" href="style.css"/><link rel="stylesheet" href="../../../../api/evil.css"/><style>.x{background:url(../../../../api/img/inl.png)}</style></head><body><h1>第一章</h1><p>${LONG}</p><p><img src="images/pic.png"/><img src="../../../../api/img/x.png"/></p><p>简体内存很大，要被划线。</p><p><a href="https://example.com/out">外连</a></p></body></html>`,
+    'OPS/c1.xhtml': `<html><head><link rel="stylesheet" href="style.css"/><link rel="stylesheet" href="../../../../api/evil.css"/><link rel="stylesheet" href="/api/abs.css"/><style>.y{background:url(/api/library)}.z{background:url(//evil.example.com/z.png)}</style><style>.x{background:url(../../../../api/img/inl.png)}</style></head><body><h1>第一章</h1><p>${LONG}</p><p><img src="images/pic.png"/><img src="../../../../api/img/x.png"/></p><p>简体内存很大，要被划线。</p><p><a href="https://example.com/out">外连</a></p></body></html>`,
     'OPS/c2.xhtml': '<html><body><h1>第二章</h1><p>第二章也有一句要劃線的話。</p></body></html>',
     'OPS/c3.xhtml': '<html><body><p>壞章<img src="%E0%A4%A.png"/></p></body></html>',
-    'OPS/style.css': '@import "sub.css";\n.p{background:url(images/pic.png)}\n.q{background:url(../../../../api/img/y.png)}\n@font-face{font-family:f;src:url(fonts/f.woff2)}',
+    'OPS/style.css': '@import "sub.css";\n.p{background:url(images/pic.png)}\n.q{background:url(../../../../api/img/y.png)}\n.r{background:url(/api/library)}\n.s{background:url(//evil.example.com/s.png)}\n@font-face{font-family:f;src:url(fonts/f.woff2)}',
     'OPS/sub.css': '.sub{color:red}',
     'OPS/fonts/f.woff2': 'WOFF2',
     'OPS/images/pic.png': 'PNG-PIC',
@@ -295,7 +357,7 @@ test('guest epub routes', async (t) => {
     for (const bad of ['/api/', '../', 'evil.css']) assert.ok(!all.includes(bad), `${bad}: ${all}`)
     assert.ok(d.html.includes(`src="/s/${code}/file/OPS/images/pic.png"`), d.html)
     assert.deepEqual(d.styles, [`/s/${code}/css/OPS/style.css?r=4`])
-    assert.ok(!d.inline.includes('api'), d.inline)
+    for (const bad of ['api', 'evil']) assert.ok(!d.inline.includes(bad), d.inline)
     assert.ok(d.html.includes('rel="noreferrer noopener"'))
     assert.equal(htmlMarkIndex(d.html).T, htmlMarkIndex(doc1).T)
   })
@@ -307,7 +369,8 @@ test('guest epub routes', async (t) => {
     const text = await css.text()
     assert.ok(text.includes('.sub'), '展開 @import')
     assert.ok(text.includes(`url("/s/${code}/file/OPS/images/pic.png")`) && text.includes(`url("/s/${code}/file/OPS/fonts/f.woff2")`), text)
-    assert.ok(!text.includes('api/'), text)
+    // review N2：/、//、帶協定的網址在接路徑之前就丟掉，不會被包成 /s/碼/file/OPS/api/...
+    for (const bad of ['api', 'evil']) assert.ok(!text.includes(bad), `${bad}: ${text}`)
     const font = await s.send(`/s/${code}/file/OPS/fonts/f.woff2`, 'GET', undefined, anon)
     assert.equal(font.status, 200)
     assert.equal(await font.text(), 'WOFF2')
