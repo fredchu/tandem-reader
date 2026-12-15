@@ -14,6 +14,8 @@ import { projectedMarks } from './marks.ts'
 import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
 import { readMd, renderMd, imgFile } from './md.ts'
 import { parseVtt } from '../shared/text.ts'
+import { deleteShare, latestItem, listShares, putShare, shareByCode, ShareError, shareFor, type Share } from './share.ts'
+import { notFoundPage, shareImages, sharePage, stripPersonalLinks } from './share-page.ts'
 
 const cfg = loadConfig()
 const db = openDbs(cfg.dataDir)
@@ -484,7 +486,7 @@ app.get('/api/pairs', (c) => {
   })
   return c.json(out)
 })
-app.get('/api/me', (c) => c.json({ user: c.get('user'), canEditPairs: canEditPairs(cfg, c.get('user')) }))
+app.get('/api/me', (c) => c.json({ user: c.get('user'), canEditPairs: canEditPairs(cfg, c.get('user')), publicBase: cfg.publicBase }))
 app.post('/api/pairs', async (c) => {
   if (!canEditPairs(cfg, c.get('user'))) return c.json({ error: 'forbidden', hint: '配對只有 pairEditors 名單上的人能改' }, 403)
   const { audio, text } = await c.req.json()
@@ -563,6 +565,69 @@ app.get('/api/text/:id', async (c) => {
   if (!v) return c.text('not found', 404)
   return c.text(await chapterText(v, Number(c.req.query('ch') ?? 0)))
 })
+
+// ---------- 分享 ----------
+// 管理 API 照原本的登入規則；沒設 publicBase 就當成沒有這個功能
+app.use('/api/share/*', async (c, next) => cfg.publicBase ? next() : c.json({ error: 'not found' }, 404))
+app.use('/api/shares', async (c, next) => cfg.publicBase ? next() : c.json({ error: 'not found' }, 404))
+app.use('/api/shares/*', async (c, next) => cfg.publicBase ? next() : c.json({ error: 'not found' }, 404))
+function shareView(s: Share, latest = latestItem(db, s.item)) {
+  return { code: s.code, item: latest, title: latest ? getVer(latest)?.title ?? null : null, marks: s.marks, notes: s.notes, s2t: s.s2t, url: `${cfg.publicBase}/s/${s.code}`, created: s.created }
+}
+app.get('/api/share/:id', (c) => {
+  const s = shareFor(db, c.get('user'), c.req.param('id'))
+  return c.json(s ? shareView(s) : {})
+})
+app.put('/api/share/:id', async (c) => {
+  const b = await c.req.json().catch(() => null)
+  if (!b || typeof b !== 'object') return c.json({ error: 'bad json' }, 400)
+  try {
+    return c.json(shareView(putShare(db, c.get('user'), c.req.param('id'), { marks: Boolean(b.marks), notes: Boolean(b.notes), s2t: Boolean(b.s2t) })))
+  } catch (e) {
+    if (e instanceof ShareError) return e.code === 'not-md' ? c.json({ error: 'not-md' }, 400) : c.json({ error: 'not found' }, 404)
+    throw e
+  }
+})
+app.delete('/api/shares/:code', (c) => c.json({ ok: deleteShare(db, c.get('user'), c.req.param('code')) }))
+app.get('/api/shares', (c) => c.json(listShares(db, c.get('user')).map((s) => shareView(s, s.latest))))
+
+// 免登入的只有 GET /s/<碼> 與 /s/<碼>/img/<檔名>：/s/ 不在 /api/* 底下，不經過登入檢查，這是刻意的
+const SHARE_HEADERS = {
+  'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+}
+const shareMissing = (c: Context) => c.body(notFoundPage(), 404, { ...SHARE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' })
+// 碼 → 最新版文章；碼不對、已關、文章不在書庫或不是 md 都回 null
+function sharedArticle(code: string) {
+  const s = shareByCode(db, code)
+  const latest = s && latestItem(db, s.item)
+  const v = latest ? getVer(latest) : undefined
+  if (!s || !v || v.kind !== 'md') return null
+  return { s, v, doc: readMd(v.path) }
+}
+app.get('/s/:code', async (c) => {
+  const a = sharedArticle(c.req.param('code'))
+  if (!a) return shareMissing(c)
+  const html = stripPersonalLinks(renderMd(a.doc.body, cfg.images), cfg.shareStripDomains)
+  // 改版後找不到原位的劃線跳過，不標錯位置
+  const marks = a.s.marks
+    ? (await projectedMarks(db, a.s.user, { item: a.v.id, images: cfg.images, s2t: a.s.s2t })).filter((m) => !m.unresolved).map((m) => ({ start: m.start, end: m.end, note: m.note }))
+    : null
+  const page = sharePage({ code: a.s.code, title: a.v.title, author: a.v.author || null, html, marks, notes: a.s.notes, s2t: a.s.s2t })
+  return c.body(page, 200, { ...SHARE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' })
+})
+app.get('/s/:code/img/:name', (c) => {
+  const a = sharedArticle(c.req.param('code'))
+  const name = c.req.param('name')
+  // 只准本篇本文裡實際出現的圖
+  if (!a || !shareImages(renderMd(a.doc.body, cfg.images)).has(name)) return shareMissing(c)
+  const f = imgFile(cfg.images, name)
+  if (!f) return shareMissing(c)
+  return c.body(new Uint8Array(readFileSync(f)), 200, { ...SHARE_HEADERS, 'Content-Type': MIME[extname(f).toLowerCase()] ?? 'image/jpeg' })
+})
+app.get('/s/*', (c) => shareMissing(c))
+app.all('/s/*', (c) => c.body(null, 405, { ...SHARE_HEADERS, Allow: 'GET, HEAD' }))
+app.get('/robots.txt', (c) => c.body('User-agent: *\nDisallow: /\n', 200, { 'Content-Type': 'text/plain; charset=utf-8' }))
 
 // ---------- 前端 ----------
 const dist = resolve(process.env.TANDEM_DIST ?? 'dist')
