@@ -621,12 +621,14 @@ function guestDoc(a: Shared) {
 }
 // 打包檔與兩個固定檔：只送 dist 裡真的存在的檔，絕不退回送 index.html
 const fixedFile = (name: string, type: string) => (c: Context) => {
+  if (!cfg.publicBase) return shareMissing(c)
   const f = join(dist, name)
   return existsSync(f) ? c.body(new Uint8Array(readFileSync(f)), 200, { ...SHARE_HEADERS, 'Content-Type': type }) : shareMissing(c)
 }
 app.get('/s/favicon.svg', fixedFile('favicon.svg', 'image/svg+xml'))
 app.get('/s/og.png', fixedFile('og.png', 'image/png'))
 app.get('/s/assets/*', (c) => {
+  if (!cfg.publicBase) return shareMissing(c)
   // 看原始網址：只准一層、只准安全字元；編碼過的 ..、反斜線、空字元都進不來
   const name = new URL(c.req.url).pathname.match(/^\/s\/assets\/([A-Za-z0-9][A-Za-z0-9._-]*)$/)?.[1]
   if (!name || name.includes('..')) return shareMissing(c)

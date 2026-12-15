@@ -11,7 +11,7 @@ const PREVIEW_BOTS = ['Twitterbot', 'facebookexternalhit', 'Facebot', 'Discordbo
 export const ROBOTS = [...PREVIEW_BOTS.flatMap((b) => [`User-agent: ${b}`, 'Allow: /s/', 'Disallow: /', '']), 'User-agent: *', 'Disallow: /', ''].join('\n')
 
 type Convert = ((s: string) => string) | null
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+const esc = (s: string) => s.replace(/[\r\n]+/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
 export function guestItem(v: { title: string; author: string; lang: string; meta: string }, s: { marks: boolean; notes: boolean; s2t: boolean }) {
   const m = JSON.parse(v.meta)

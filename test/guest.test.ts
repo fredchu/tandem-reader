@@ -498,3 +498,23 @@ test('guest routes: no publicBase closes everything, no build gives 503', async 
   headersOk(r, '503')
   assert.equal((await nb.send(`/s/${code}/item`, 'GET', undefined, anon)).status, 200)
 })
+
+test('guest routes: no publicBase hides fixed files and bundled assets', async (t) => {
+  const s = await start(t, { publicBase: false })
+  const reference = await s.raw('/s/')
+  for (const p of ['/s/favicon.svg', '/s/og.png', '/s/assets/index-ab.js', '/s/assets/font-cd.woff2']) {
+    const r = await s.raw(p)
+    assert.equal(r.status, 404, p)
+    assert.equal(r.body, reference.body, p)
+    headersOk(r, p)
+  }
+})
+
+test('guest page keeps multiline titles on one line in preview attributes', () => {
+  const out = guestPage(INDEX, {
+    code, publicBase: 'https://read.example.com', title: '甲\r乙\n丙\r\n丁', author: '', description: '', image: null, locale: 'zh_TW',
+  })
+  for (const key of ['og:title', 'og:image:alt', 'twitter:title']) {
+    assert.ok(out.includes(`"${key}" content="甲 乙 丙 丁">`), key)
+  }
+})
