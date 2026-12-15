@@ -10,8 +10,8 @@ export const PERSONAL_LINK: RegExp[] = [/unsubscribe/i, /manage/i, /preferences/
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
 // 連內容一起丟：會跑程式、改樣式、送資料、載外部東西的標籤
 const DROP = new Set(['script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'form', 'input', 'button', 'textarea', 'select', 'meta', 'base', 'link', 'template', 'noscript', 'svg', 'math', 'video', 'audio', 'source', 'track', 'picture'])
-// 會載東西或跳去別處的屬性：一律不照抄（href 與 img 的 src 另外處理）
-const DROP_ATTR = /^(on|xmlns)|^(src|srcset|href|xlink:href|action|formaction|poster|background|ping|lowsrc|dynsrc|data)$/i
+// 會載東西、跳去別處或改版面的屬性：一律不照抄（href 與 img 的 src 另外處理）
+const DROP_ATTR = /^(on|xmlns)|^(src|srcset|href|xlink:href|action|formaction|poster|background|ping|lowsrc|dynsrc|data|style)$/i
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif)$/i
 const LOCAL_IMG = /^\/api\/img\/([^"/?#]+)$/
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')

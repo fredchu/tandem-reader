@@ -915,7 +915,8 @@
     shareBusy = true
     try {
       if (option === 'enabled' && share) {
-        if (!(await deleteShare(share.code))) throw new Error()
+        // 回 false＝別的分頁早就關掉了：結果一樣，直接當成已關閉
+        await deleteShare(share.code)
         share = null
       } else {
         // 其他分頁可能已撤銷或重開分享，只有明確開啟才可建立新碼。

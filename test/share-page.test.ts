@@ -164,7 +164,7 @@ test('only http and https links survive, whatever the encoding', () => {
 test('dangerous tags and attributes are dropped even if they reach sharePage', () => {
   const html = `<p onclick="x()" style="color:red">文<script>alert(1)</script><style>body{display:none}</style><iframe src="https://ok.example.com"></iframe><img src="/api/img/a.png" onerror="x()" srcset="https://ok.example.com/b.png 2x"></p>`
   const body = article(page(html))
-  assert.ok(!/onclick|onerror|<script|<style|<iframe|srcset/i.test(body), body)
+  assert.ok(!/onclick|onerror|<script|<style|<iframe|srcset|style=/i.test(body), body)
   assert.ok(body.includes(`src="/s/${code}/img/a.png"`))
 })
 
