@@ -239,3 +239,14 @@ Fred 會把網址貼到 X、Facebook、Discord、iMessage、Telegram。這些軟
 ### 給 Fred 的提醒（不擋實作）
 
 整本電子書會被拿到網址的人整本讀完。買來的書分享出去，可能有版權問題；網址不會被搜尋引擎收錄，但拿到的人可以再轉傳。
+
+### 補充設計審查後定案（verifier review-epub-design.md B1–B4）
+
+- **B1 引文**：`/s/:code/marks` 每筆帶 `quote`，由伺服器從「分享出去的那份該章文字」（消毒、轉換後，跟 `/s/:code/doc/:n` 同一份）切出；不送資料庫存的原引文。md 一起改。前端訪客模式直接用這個 `quote`，不再拿目前這章的索引去切。
+- **B2 網址逃逸**：訪客 epub 的章節 HTML 與 CSS 改寫資源網址時，正規化後以 `..` 或 `/` 開頭、或含 `://`、`//` 開頭的路徑一律不輸出網址（屬性拿掉、CSS 的 `url()` 換成空字串）。驗收要有一本測試 epub 夾 `../../../../api/img/x.png`（img、link、CSS url 三種），已登入瀏覽器 `/api/*` 仍是 0 筆。
+- **B3 一律 404、SVG**：
+  - 所有 `/s/` 的 epub 端點：壞編碼、檔案被刪或毀損、讀檔拋錯，全部回 `shareMissing` 那個 404，不准 500。
+  - `/s/:code/file/*`、`/s/:code/cover` 送 svg 時加 `Content-Security-Policy: sandbox`（比照 `/api/file`）。
+  - og:image 封面只用 png、jpg、jpeg、webp；其他格式或沒封面就用 `/s/og.png`。md 分享打 `/s/:code/cover` 回 404。
+- **B4 劃線只讀有劃線的章**：`/s/:code/marks` 只讀取、索引有劃線的那幾章；某章解析失敗只跳過那章。`guestMarks` 拿掉 `ch !== 0` 限制，輸出依 (ch, start, end) 排序。
+- 非阻擋 N1–N4 由實作者讀 review 檔自行處理，處理不了的寫進 OPEN-ITEMS。
