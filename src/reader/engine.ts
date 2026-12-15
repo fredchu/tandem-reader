@@ -61,12 +61,15 @@ export class Book {
   private hlNow: Range | null = null
   private bodyClasses: string[] = []
   private loadSeq = 0
+  private mdUrl: string | null
 
-  constructor(item: Item, host: HTMLElement, root: HTMLElement, styleHost: HTMLElement) {
+  // mdUrl：md 內文從哪裡拿；訪客模式改走分享碼的唯讀入口
+  constructor(item: Item, host: HTMLElement, root: HTMLElement, styleHost: HTMLElement, mdUrl: string | null = null) {
     this.item = item
     this.host = host
     this.root = root
     this.styleHost = styleHost
+    this.mdUrl = mdUrl
   }
 
   get chapterCount() {
@@ -102,7 +105,7 @@ export class Book {
       inline = d.inline
       bodyClass = d.bodyClass
     } else if (it.kind === 'md') {
-      html = (await getJson<{ html: string }>(`/api/md/${it.id}`)).html
+      html = (await getJson<{ html: string }>(this.mdUrl ?? `/api/md/${it.id}`)).html
     } else {
       // 段落版：沒有原文（或對不上），直接把逐字稿排成段落
       html = this.cues.map((c, i) => `<p data-cue="${i}">${escapeHtml(c.text)}</p>`).join('')

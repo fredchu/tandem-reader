@@ -1,6 +1,7 @@
 <script lang="ts">
   // 主題與版面：閱讀器的「顯示」分頁和設定頁共用
   import { prefs, savePrefs, THEMES, type Theme } from '../lib/prefs.svelte'
+  import { guestCode } from '../lib/guest'
 
   let {
     canColumns = true,
@@ -71,7 +72,7 @@
     </div>
   </div>
   <div class="opt">
-    <span>底部按鈕<small>播放、上一頁下一頁、目錄；收起時只留一條進度，頁首的卡帶鍵也能開關</small></span>
+    <span>底部按鈕<small>{guestCode ? '' : '播放、'}上一頁下一頁、目錄；收起時只留一條進度，頁首的卡帶鍵也能開關</small></span>
     <div class="seg">
       <button class:on={prefs.controls} onclick={() => set('controls', true, false)}>顯示</button>
       <button class:on={!prefs.controls} onclick={() => set('controls', false, false)}>收起</button>

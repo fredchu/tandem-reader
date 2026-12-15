@@ -11,8 +11,13 @@
   import Icon from '../ui/Icon.svelte'
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
+  import { guestCode } from '../lib/guest'
+  import { rangeOf } from '../reader/textindex'
 
   let { id }: { id: string } = $props()
+  // 訪客模式：只能讀分享的這一篇，不能寫、不記進度、沒有聲音。id 就是分享碼
+  const guest = !!guestCode
+  let guestMarks = $state(true) // 分享帶不帶劃線：不帶就整個劃線分頁不顯示
 
   let item = $state<Item | null>(null)
   let err = $state('')
@@ -137,7 +142,7 @@
   let saving = $state(-1)
   let notice = $state('')
   function syncOffline() {
-    if (!item) return
+    if (!item || guest) return
     notice = clearing(id) ? deleting : changed(id, item.audio?.url) ? newer : notice === unavailable ? unavailable : ''
     offline = !notice && isSaved(id)
     downloading = offline ? null : audioProgress(id, item.audio?.url)
@@ -219,9 +224,45 @@
   let lastPush = 0
   let lastLocal = 0
 
+  // 訪客開書：書目、內文、劃線都走分享碼的唯讀入口；不碰手機快取、不讀進度、不存最近看過
+  async function openGuest() {
+    const base = `/s/${guestCode}`
+    const it = await getJson<Item & { share: { marks: boolean; notes: boolean } }>(`${base}/item`)
+    item = it
+    guestMarks = it.share.marks
+    document.title = it.title
+    await tick()
+    book = new Book(it, host, root, styleHost, `${base}/md`)
+    // 伺服器不送劃線 id 與引文：用順序當識別，引文等內文排好再從畫面上切
+    const got = it.share.marks ? await getJson<{ ch: number; start: number; end: number; note?: string }[]>(`${base}/marks`) : []
+    marks = book.marks = got.map((m, i) => ({ id: `g${i}`, item: '', ch: m.ch, start: m.start, end: m.end, quote: '', note: m.note ?? null, color: 'line', updated: 0 }))
+    await openAt(0, null)
+    simplified = it.simplified
+    if (it.settings.s2t) {
+      book.s2t = await getS2T()
+      convertTree(root, book.s2t)
+      book.reindex()
+    }
+    const ix = book.ix
+    marks = book.marks = marks.map((m) => ({ ...m, quote: (ix && rangeOf(ix, m.start, Math.min(m.end, ix.T.length))?.toString().trim()) || '' }))
+    pins = book.paintMarks()
+  }
+
   onMount(async () => {
     const mq = matchMedia('(min-width: 1080px)')
     mq.onchange = () => (wideScreen = mq.matches)
+    if (guest) {
+      try {
+        await openGuest()
+      } catch (e) {
+        const pe = plainError(e)
+        err = pe.text
+        errKind = pe.kind
+      } finally {
+        loading = false
+      }
+      return
+    }
     try {
       // 離線優先：手機裡有這本的書目就先用它開書，不等網路；網路的那份回來再更新
       const opened = native ? await openNativeItem<Item & { redirect?: string }>(id) : null
@@ -466,7 +507,7 @@
     if (book && item && !loading && book.ch >= 0 && measurable()) lastGood = currentPos()
   }
   function save(push: boolean) {
-    if (!book || !item || loading || book.ch < 0 || (native && !native.readyReceived)) return
+    if (guest || !book || !item || loading || book.ch < 0 || (native && !native.readyReceived)) return
     if (nativeOwns(id) && !readMoved) { moved = false; return }
     const p = measurable() ? currentPos() : lastGood
     if (!p) return
@@ -696,7 +737,10 @@
       return
     }
     const m = book.markAtPoint(e.clientX, e.clientY)
-    if (m) {
+    if (m && guest) {
+      // 訪客：點到有備註的劃線就看備註（唯讀）；沒備註的劃線當一般內文
+      if (m.note) return void (editing = { mark: m, draft: null, text: m.note })
+    } else if (m) {
       picked = m
       return
     }
@@ -1000,6 +1044,7 @@
 
   // ---------- 前景／背景 ----------
   async function onVis() {
+    if (guest) return
     if (document.visibilityState === 'hidden') {
       if (!book || loading || book.ch < 0) return
       if (nativeOwns(id)) { if (readMoved || moved) save(false); return }
@@ -1146,11 +1191,11 @@
       return
     }
     if ((e.target as HTMLElement).closest('input,textarea')) return
-    if (e.key === ' ' && item?.audio) {
+    if (!guest && e.key === ' ' && item?.audio) {
       e.preventDefault()
       toggle()
-    } else if (e.key === 'ArrowRight' && e.shiftKey) jump(30)
-    else if (e.key === 'ArrowLeft' && e.shiftKey) jump(-15)
+    } else if (!guest && e.key === 'ArrowRight' && e.shiftKey) jump(30)
+    else if (!guest && e.key === 'ArrowLeft' && e.shiftKey) jump(-15)
     else if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) toggleFull()
     else if (e.key === 'Escape' && fake) fake = false
     // 左右鍵在每種版面都能翻頁；直排是由右往左翻，所以左鍵是下一頁
@@ -1187,12 +1232,12 @@
       {#each stripes(id) as c}<i style:background={c}></i>{/each}
     </div>
     <div class="row">
-      <button class="back" onclick={() => go('/')} aria-label="回書櫃"><Icon name="left" /></button>
-      {#if item}<span class="no cond" title="第 {item.no} 本進書庫">{catNo(item.no)}</span>{/if}
+      {#if !guest}<button class="back" onclick={() => go('/')} aria-label="回書櫃"><Icon name="left" /></button>{/if}
+      {#if item && !guest}<span class="no cond" title="第 {item.no} 本進書庫">{catNo(item.no)}</span>{/if}
       <button class="ttl" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="打開目錄">{item?.title ?? (err ? '打不開' : '載入中')}</button>
       <span class="side cond" title={`${side} 面＝${sideText}（過了一半翻到 B 面）`} aria-label={`${side} 面，${sideText}`}>{side} 面</span>
       <span class="tools">
-        <button onclick={toggleDeck} class:off={!prefs.controls} class:live={!prefs.controls && playing} aria-expanded={prefs.controls} aria-label="底部按鈕" title={prefs.controls ? '收起底部按鈕' : '顯示底部按鈕（播放、翻頁、目錄）'}><Icon name="tape" size={19} /></button>
+        <button onclick={toggleDeck} class:off={!prefs.controls} class:live={!prefs.controls && playing} aria-expanded={prefs.controls} aria-label="底部按鈕" title={prefs.controls ? '收起底部按鈕' : guest ? '顯示底部按鈕（翻頁、目錄）' : '顯示底部按鈕（播放、翻頁、目錄）'}><Icon name="tape" size={19} /></button>
         {#if wideScreen}
           <button onclick={toggleSidebar} class:off={!prefs.sidebar} aria-expanded={prefs.sidebar} aria-label="側欄" title={prefs.sidebar ? '收起側欄' : '顯示側欄'}><Icon name="side" size={19} /></button>
         {:else}
@@ -1220,8 +1265,8 @@
         <p>打不開這本。{err}</p>
         <div class="erracts">
           {#if errKind === 'offline' || errKind === 'server'}<button onclick={() => location.reload()}>重試</button>{/if}
-          <button onclick={() => go('/')}>回書櫃</button>
-          {#if errKind !== 'offline' && item?.audio}<button onclick={() => go('/pairs')}>到配對換一本原文</button>{/if}
+          {#if !guest}<button onclick={() => go('/')}>回書櫃</button>{/if}
+          {#if !guest && errKind !== 'offline' && item?.audio}<button onclick={() => go('/pairs')}>到配對換一本原文</button>{/if}
         </div>
       </div>
     {/if}
@@ -1276,14 +1321,14 @@
     </div>
   {/if}
 
-  {#if (sel || held) && !editing}
+  {#if !guest && (sel || held) && !editing}
     <!-- 按下只負責延長留住的選取，不是互動元件 -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="float tool" onpointerdown={holdSel} onmousedown={holdSel}>
       <button onclick={() => addMark(false)}><Icon name="line" size={16} /> 畫線</button>
       <button onclick={() => addMark(true)}><Icon name="note" size={16} /> 寫備註</button>
     </div>
-  {:else if picked && !editing}
+  {:else if !guest && picked && !editing}
     <div class="float tool">
       <button onclick={() => (editing = { mark: picked, draft: null, text: picked!.note ?? '' })}><Icon name="note" size={16} /> {picked.note ? '改備註' : '寫備註'}</button>
       <button onclick={() => eraseMark(picked!)}><Icon name="trash" size={16} /> 擦掉畫線</button>
@@ -1359,14 +1404,14 @@
     <aside class="sheet" class:open={!!sheet} aria-label="目錄、畫線與顯示">
       <div class="tabs">
         <button class:on={sheet === 'toc' || (wide && !sheet)} onclick={() => (sheet = 'toc')}>目錄</button>
-        <button class:on={sheet === 'marks'} onclick={() => (sheet = 'marks')}>畫線 <span class="cond">{marks.length}</span></button>
+        {#if !guest || guestMarks}<button class:on={sheet === 'marks'} onclick={() => (sheet = 'marks')}>畫線 <span class="cond">{marks.length}</span></button>{/if}
         <button class:on={sheet === 'view'} onclick={() => (sheet = 'view')}>顯示</button>
         {#if !wide}<button class="x" onclick={() => (sheet = '')} aria-label="關閉"><Icon name="close" size={18} /></button>{/if}
       </div>
       <div class="sbody">
         {#if sheet === 'marks'}
           {#if !marks.length}
-            <p class="empty">還沒有畫線。選一段字，按「畫線」或「寫備註」。</p>
+            <p class="empty">{guest ? '這篇沒有分享的畫線。' : '還沒有畫線。選一段字，按「畫線」或「寫備註」。'}</p>
           {/if}
           {#each [...marks].sort((a, b) => a.ch - b.ch || a.start - b.start) as m (m.id)}
             <button class="mk" onclick={() => gotoMark(m)}>
@@ -1386,13 +1431,13 @@
               </div>
             </div>
           {/if}
-          {#if item && (item.lang === 'zh' || item.lang === 'bi')}
+          {#if !guest && item && (item.lang === 'zh' || item.lang === 'bi')}
             <label class="opt">
               <span>簡體轉成繁體顯示<small>{simplified ? '這本是簡體' : '只在偵測到簡體時轉'}</small></span>
               <input type="checkbox" disabled={shareBusy} checked={item.settings.s2t ?? (prefs.s2t && simplified)} onchange={(e) => setS2T(e.currentTarget.checked)} />
             </label>
           {/if}
-          {#if item}
+          {#if item && !guest}
             <div class="opt">
               <span>存到手機<small>{offline ? '沒網路也能讀' : item.audio ? '連同有聲書一起存' : '存整本書'}</small></span>
               <button class="btn" onclick={toggleOffline} disabled={saving >= 0 || downloading !== null}>
@@ -1400,7 +1445,7 @@
               </button>
             </div>
           {/if}
-          {#if item?.realKind === 'md' && canShare}
+          {#if !guest && item?.realKind === 'md' && canShare}
             <label class="opt">
               <span>分享<small>拿到網址的人都能閱讀</small></span>
               <input type="checkbox" disabled={shareBusy} checked={!!share} onchange={(e) => changeShare(e.currentTarget, 'enabled')} />
@@ -1442,7 +1487,18 @@
     </aside>
   {/if}
 
-  {#if editing}
+  {#if editing && guest}
+    <!-- 訪客的備註只能看：沒有輸入框、不能存或擦掉；Esc 或關閉鈕收起 -->
+    <div class="editor" role="dialog" aria-label="備註" tabindex="-1"
+      onkeydown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); editing = null } }}>
+      <blockquote><span>{editing.mark?.quote}</span></blockquote>
+      <p class="note-view">{editing.text}</p>
+      <div class="erow">
+        <span></span>
+        <button onclick={() => (editing = null)}>關閉</button>
+      </div>
+    </div>
+  {:else if editing}
     <!-- Esc 取消、⌘／Ctrl＋Enter 存：打字時全域按鍵不處理，所以在這裡接 -->
     <div class="editor" role="dialog" aria-label="備註" tabindex="-1"
       onkeydown={(e) => {
@@ -2398,6 +2454,15 @@
     font-size: 16px;
     line-height: 1.6;
     resize: vertical;
+  }
+  .note-view {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 40vh;
+    overflow-y: auto;
   }
   .erow {
     display: flex;
