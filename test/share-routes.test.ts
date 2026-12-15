@@ -282,6 +282,19 @@ sources:
     const reopened = await s.api(`/api/share/${item}`, 'PUT', { marks: true, notes: false, s2t: false })
     assert.notEqual(reopened.code, code)
   })
+
+  await t.test('article file gone before rescan gives 404, not 500', async () => {
+    const item = (await s.api('/api/library')).items.find((i: any) => i.kind === 'md').id
+    const live = (await s.api(`/api/share/${item}`)).code
+    rmSync(s.file)
+    for (const p of [`/s/${live}`, `/s/${live}/img/a.png`]) {
+      const r = await s.send(p, 'GET', undefined, anon)
+      assert.equal(r.status, 404, p)
+      assert.equal(r.headers.get('cache-control'), 'no-store')
+      assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive')
+      assert.ok((await r.text()).includes('這個分享已關閉或不存在'))
+    }
+  })
 })
 
 test('share routes: no publicBase hides management API', async (t) => {

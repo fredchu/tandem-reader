@@ -605,7 +605,8 @@ function sharedArticle(code: string) {
   const latest = s && latestItem(db, s.item)
   const v = latest ? getVer(latest) : undefined
   if (!s || !v || v.kind !== 'md') return null
-  return { s, v, doc: readMd(v.path) }
+  // 檔案在下次重掃前被刪掉或讀不到：當成不存在，不回 500
+  try { return { s, v, doc: readMd(v.path) } } catch { return null }
 }
 app.get('/s/:code', async (c) => {
   const a = sharedArticle(c.req.param('code'))
