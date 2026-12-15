@@ -93,6 +93,16 @@ The shelf shows each item's own cover, or its paired audiobook's. Articles (Mark
 
 書櫃顯示每本書自己的封面，沒有就用配對有聲書的封面。文章（Markdown 剪藏）多半沒有封面：在 `tandem.yaml` 的 `sourceCovers:` 把作者或分類對到一張標誌圖，那些文章就顯示來源的標誌。書櫃可以在清單和封面牆之間切換（設定旁邊的按鈕）。
 
+### Sharing ／ 分享
+
+Set `publicBase:` in `tandem.yaml` (for example `https://read.example.com`) to turn sharing on. In the reader, the display panel then has a share switch for articles and ebooks: anyone with the link opens `/s/<code>` in a read-only reader with the text only, no audio, optionally with your highlights and notes. Visitors cannot highlight, and nothing they do is saved. Links work until you turn sharing off (Settings lists every shared item). `shareStripDomains:` lists newsletter domains whose links (unsubscribe, view in browser) are removed from shared copies.
+
+The `/s/` paths and `/robots.txt` must be reachable without signing in: with Cloudflare Access, add a bypass application for those two paths. `robots.txt` lets only link-preview bots (X, Facebook, Discord, Telegram, Slack, LinkedIn, iMessage, WhatsApp) read `/s/`, so links get a title, image and description when pasted.
+
+在 `tandem.yaml` 設 `publicBase:`（例如 `https://read.example.com`）就會打開分享。閱讀器的「顯示」裡會多一個分享開關，文章和電子書都能分享：拿到網址的人打開 `/s/<碼>`，看到的是唯讀的閱讀器，只有文字、沒有聲音，可選擇帶上你的畫線和備註。訪客不能畫線，做什麼都不會存。關掉分享網址就失效（設定頁列出所有分享中的項目）。`shareStripDomains:` 列出電子報網域，分享出去的版本會拿掉那些連結（退訂、在瀏覽器開啟）。
+
+`/s/` 與 `/robots.txt` 要能免登入打開：用 Cloudflare Access 的話，替這兩個路徑加一個略過登入的應用。`robots.txt` 只讓連結預覽程式（X、Facebook、Discord、Telegram、Slack、LinkedIn、iMessage、WhatsApp）讀 `/s/`，貼網址時才會出現標題、圖片和描述。
+
 ### Book ratings ／ 書的評分
 
 Set `HARDCOVER_TOKEN` (environment) or `hardcoverToken:` (in `tandem.yaml`) to a token from your Hardcover account settings (Hardcover API → New API Key; read access is enough). After each scan the server looks up every EPUB on [Hardcover](https://hardcover.app) — by ISBN first, then by title and author — and the shelf shows the average rating for books with at least ten ratings. Results are kept for 30 days. Without a token nothing is sent anywhere.
