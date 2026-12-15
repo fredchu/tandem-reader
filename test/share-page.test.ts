@@ -227,3 +227,18 @@ test('notes do not look like links', () => {
   const css = page('<p>x</p>').match(/\.note\{([^}]*)\}/)![1]
   assert.ok(!/border-bottom|underline|var\(--blue\)/.test(css), css)
 })
+
+test('percent-encoded recipient domain or words still remove the link', () => {
+  const html = `<p><a href="https://t.example.org/r?e=fred%40news%2Eexample%2Ecom">一</a><a href="https://t.example.org/r?u=https%253A%252F%252Fnews.example.com%252Fx">二</a><a href="https://t.example.org/%75nsubscribe">三</a><a href="https://ok.example.com/p">留</a></p>`
+  const body = article(page(html, { stripDomains: ['news.example.com'] }))
+  assert.equal(body.match(/<a /g)?.length, 1, body)
+  assert.ok(body.includes('href="https://ok.example.com/p"'))
+})
+
+test('external image whose address is personal is dropped, not linked', () => {
+  const html = `<p>前<img src="https://t.example.org/open.png?u=fred%40news.example.com">中<img src="https://t.example.org/unsubscribe.gif">後<img src="https://cdn.example.com/ok.png"></p>`
+  const body = article(page(html, { stripDomains: ['news.example.com'] }))
+  assert.ok(!/news|unsubscribe/i.test(body), body)
+  assert.equal(body.match(/查看原圖/g)?.length, 1)
+  assert.ok(!/news|unsubscribe/i.test(stripPersonalLinks(html, ['news.example.com'])))
+})

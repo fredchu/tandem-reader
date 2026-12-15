@@ -24,9 +24,17 @@ function personal(href: string, text: string, domains: string[]) {
   if (!/^https?:/i.test(href)) return true // 只留 http／https：javascript:、data:、mailto: 一律拿掉連結
   let host: string
   try { host = new URL(href).hostname.toLowerCase().replace(/\.$/, '') } catch { return true } // 解析不了：寧可多拿掉
-  const lower = href.toLowerCase()
+  // 百分比編碼可以一層包一層：解到不再變為止，每一層都比對
+  const forms = [href]
+  for (let i = 0; i < 5; i++) {
+    let next: string
+    try { next = decodeURIComponent(forms[forms.length - 1]) } catch { break }
+    if (next === forms[forms.length - 1]) break
+    forms.push(next)
+  }
+  const lower = forms.map((f) => f.toLowerCase())
   // 網址任何地方（含 query 裡的信箱）出現收件網域就拿掉
-  return PERSONAL_LINK.some((re) => re.test(href) || re.test(text)) || domains.some((d) => lower.includes(d) || host === d || host.endsWith('.' + d))
+  return PERSONAL_LINK.some((re) => forms.some((f) => re.test(f)) || re.test(text)) || domains.some((d) => lower.some((f) => f.includes(d)) || host === d || host.endsWith('.' + d))
 }
 
 // 本機圖：只認圖檔，而且是 /api/img/<檔名> 這一種寫法；回傳網址裡的檔名（還沒解碼）
@@ -93,11 +101,13 @@ function serialize(html: string, o: { marks: Mark[]; notes: boolean; convert: ((
     if (n.tag === 'img') {
       const src = urlOf(n.attrs.src)
       const local = localImage(src)
+      // 外部圖網址本身是個人的（開信追蹤小圖常夾收件信箱）：整張丟掉，不做成連結
+      const remote = /^https?:/i.test(src) && !personal(src, '', domains)
       // 只拿掉個人連結（沒給碼）時，圖片照原網址留著
-      if (!o.code) { if (local || /^https?:/i.test(src)) out.push(`<img src="${esc(src)}"${attrs(n)}>`) }
+      if (!o.code) { if (local || remote) out.push(`<img src="${esc(src)}"${attrs(n)}>`) }
       else if (local) out.push(`<img src="${esc(`/s/${o.code}/img/${local}`)}"${attrs(n)}>`)
       // 外部圖不載入：換成「查看原圖」；已在連結裡就只留字，不做巢狀連結
-      else if (/^https?:/i.test(src)) out.push(inLink ? '〔圖片〕' : `<a href="${esc(src)}" target="_blank" rel="noreferrer noopener">查看原圖</a>`)
+      else if (remote) out.push(inLink ? '〔圖片〕' : `<a href="${esc(src)}" target="_blank" rel="noreferrer noopener">查看原圖</a>`)
       return
     }
     if (n.tag === 'a' && n.attrs.href !== undefined) {
