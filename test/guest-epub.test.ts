@@ -63,6 +63,26 @@ test('guest book html keeps only urls that stay under this share', () => {
   assert.equal(htmlMarkIndex(out).T, indexWords('文字樣式紅字格實體腳本資料外連錨點信'))
 })
 
+test('guest book html: comments, raw-text tags and entities cannot hide a real tag or url', () => {
+  const html = [
+    `<p>一<!--<a title="--><img src=../../api/img/c.png>">二</p>`,
+    `<p>三<xmp><a title="</xmp><img src=../../api/img/x.png>">四</p>`,
+    `<p>五<textarea><b title="</textarea><img src=../../api/img/t.png>">六</p>`,
+    `<p style="background:url&lpar;../../api/img/lp.png)">七</p>`,
+    `<svg><rect fill="url(../../api/img/f.svg#a)"></rect></svg>`,
+    `<p title="甲 &amp; 乙 <b>">八</p>`,
+    `<img src="/s/${code}/file/OPS/a&period;&period;/b.png">`,
+  ].join('')
+  const out = guestBookHtml(html, code)
+  for (const bad of ['<xmp', '<textarea', '<!--', 'url']) assert.ok(!out.includes(bad), `${bad}: ${out}`)
+  // 真的標籤裡沒有任何 src 指到這個分享以外；api/ 只能出現在跳脫過的屬性文字裡
+  // 屬性值裡的 > 都跳脫過了，所以 <...> 就是真的標籤
+  const tags = (out.match(/<[^>]*>/g) ?? []).map((t) => t.replace(/="[^"]*"/g, '=""'))
+  assert.ok(tags.every((t) => !t.includes('api/') && !/\ssrc\s*=\s*[^"\s>]/.test(t)), out)
+  assert.ok([...out.matchAll(/\ssrc="([^"]*)"/g)].every((m) => m[1].startsWith(`/s/${code}/`)), out)
+  assert.ok(out.includes('title="甲 &amp; 乙 &lt;b&gt;"'), out)
+})
+
 test('guest css drops every url that could leave this share', () => {
   const css = [
     `.a{background:url("/s/${code}/file/OPS/a.png")}`,

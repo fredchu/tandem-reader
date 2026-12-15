@@ -123,10 +123,17 @@ const OPEN_TAG = /<[a-z][^\s/>]*(?:"[^"]*"|'[^']*'|[^'">])*>/gi
 // sanitizeDoc 只改雙引號的網址：訪客版再整份過一次，單引號、沒引號、實體編碼、srcset、style 裡的 url 都擋
 export function guestBookHtml(html: string, code: string) {
   const mine = `/s/${code}/`
-  const inShare = (v: string) => v.startsWith(mine) && !/\.\.|%2e|\\/i.test(v)
+  // 只認安全字元：沒有 &（實體）、引號、空白、..
+  const inShare = (v: string) => v.startsWith(mine) && /^[A-Za-z0-9/_.%~-]+(\?[A-Za-z0-9=._-]*)?$/.test(v) && !/\.\.|%2e|%5c/i.test(v)
+  const attr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const out = html
+    // 註解、宣告、處理指令先拿掉：瀏覽器在註解裡看到的結尾跟這裡的比對不同，會藏出真的標籤（註解裡的字本來就不算劃線位置）
+    .replace(/<!--[\s\S]*?(-->|$)/g, '')
+    .replace(/<[!?][^>]*>/g, '')
     .replace(/<style[\s\S]*?<\/style\s*>/gi, '')
     .replace(/<\/?(link|animate|animatemotion|animatetransform|set|frame|frameset)\b[^>]*>/gi, '')
+    // 瀏覽器當純文字讀的標籤改成 span：兩邊才會切出同樣的標籤（字照留，劃線位置不變）
+    .replace(/<(\/?)(title|textarea|xmp|noembed|noframes|noscript|plaintext|iframe)\b/gi, '<$1span')
   return out.replace(OPEN_TAG, (tag) => {
     const m = tag.match(/^<([a-z][^\s/>]*)([\s\S]*?)(\/?)>$/i)
     if (!m) return tag
@@ -139,11 +146,12 @@ export function guestBookHtml(html: string, code: string) {
       if (FETCH_ATTR.test(key) || /^on/.test(key)) continue
       if (raw === undefined) { attrs.push(a[1]); continue }
       const v = decodeEntities(raw).replace(/[\t\n\r]/g, '').trim()
-      if (key === 'style' && /url\s*\(|image-set|\\|@import|expression/i.test(v)) continue
+      // 輸出的是這裡解過再跳脫的值，瀏覽器看到的就是這裡檢查的；解不開的實體會變成字面上的 &
+      if (/url\s*\(|image-set|@import|expression/i.test(v) || (key === 'style' && /\\|&/.test(v))) continue
       if (key === 'href' || key === 'xlink:href') {
         if (v.startsWith('#') && /^#[\p{L}\p{N}_-]*$/u.test(v)) attrs.push(`${a[1]}="${v}"`)
         else if (inShare(v)) attrs.push(`${a[1]}="${v}"`)
-        else if (name === 'a' && /^(https?:\/\/|mailto:)[^\s"<>]*$/i.test(v)) { attrs.push(`${a[1]}="${v.replace(/&/g, '&amp;')}"`); external = /^https?:/i.test(v) }
+        else if (name === 'a' && /^(https?:\/\/|mailto:)[^\s"<>]*$/i.test(v)) { attrs.push(`${a[1]}="${attr(v)}"`); external = /^https?:/i.test(v) }
         else if (name === 'a') attrs.push(`${a[1]}="#"`)
         continue
       }
@@ -152,7 +160,7 @@ export function guestBookHtml(html: string, code: string) {
         continue
       }
       if (key === 'target' || key === 'rel') continue
-      attrs.push(`${a[1]}="${raw.replace(/"/g, '&quot;')}"`)
+      attrs.push(`${a[1]}="${attr(v)}"`)
     }
     if (external) attrs.push('target="_blank"', 'rel="noreferrer noopener"')
     return `<${m[1]}${attrs.map((x) => ' ' + x).join('')}${m[3] ? ' /' : ''}>`
