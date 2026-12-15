@@ -62,14 +62,16 @@ export class Book {
   private bodyClasses: string[] = []
   private loadSeq = 0
   private mdUrl: string | null
+  private docUrl: ((n: number) => string) | null
 
-  // mdUrl：md 內文從哪裡拿；訪客模式改走分享碼的唯讀入口
-  constructor(item: Item, host: HTMLElement, root: HTMLElement, styleHost: HTMLElement, mdUrl: string | null = null) {
+  // mdUrl、docUrl：md 內文與 epub 各章從哪裡拿；訪客模式改走分享碼的唯讀入口
+  constructor(item: Item, host: HTMLElement, root: HTMLElement, styleHost: HTMLElement, mdUrl: string | null = null, docUrl: ((n: number) => string) | null = null) {
     this.item = item
     this.host = host
     this.root = root
     this.styleHost = styleHost
     this.mdUrl = mdUrl
+    this.docUrl = docUrl
   }
 
   get chapterCount() {
@@ -99,7 +101,7 @@ export class Book {
     let inline = ''
     let bodyClass = ''
     if (it.kind === 'epub') {
-      const d = await getJson<{ html: string; styles: string[]; inline: string; bodyClass: string }>(`/api/doc/${it.id}/${n}`)
+      const d = await getJson<{ html: string; styles: string[]; inline: string; bodyClass: string }>(this.docUrl?.(n) ?? `/api/doc/${it.id}/${n}`)
       html = d.html
       styles = d.styles
       inline = d.inline

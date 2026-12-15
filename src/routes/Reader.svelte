@@ -12,7 +12,6 @@
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
   import { guestCode } from '../lib/guest'
-  import { rangeOf } from '../reader/textindex'
 
   let { id }: { id: string } = $props()
   // 訪客模式：只能讀分享的這一篇，不能寫、不記進度、沒有聲音。id 就是分享碼
@@ -232,10 +231,10 @@
     guestMarks = it.share.marks
     document.title = it.title
     await tick()
-    book = new Book(it, host, root, styleHost, `${base}/md`)
-    // 伺服器不送劃線 id 與引文：用順序當識別，引文等內文排好再從畫面上切
-    const got = it.share.marks ? await getJson<{ ch: number; start: number; end: number; note?: string }[]>(`${base}/marks`) : []
-    marks = book.marks = got.map((m, i) => ({ id: `g${i}`, item: '', ch: m.ch, start: m.start, end: m.end, quote: '', note: m.note ?? null, color: 'line', updated: 0 }))
+    book = new Book(it, host, root, styleHost, `${base}/md`, (n) => `${base}/doc/${n}`)
+    // 伺服器不送劃線 id：用順序當識別。引文是伺服器從分享出去的文字切的，別章的也有
+    const got = it.share.marks ? await getJson<{ ch: number; start: number; end: number; quote: string; note?: string }[]>(`${base}/marks`) : []
+    marks = book.marks = got.map((m, i) => ({ id: `g${i}`, item: '', ch: m.ch, start: m.start, end: m.end, quote: m.quote, note: m.note ?? null, color: 'line', updated: 0 }))
     await openAt(0, null)
     simplified = it.simplified
     if (it.settings.s2t) {
@@ -243,8 +242,6 @@
       convertTree(root, book.s2t)
       book.reindex()
     }
-    const ix = book.ix
-    marks = book.marks = marks.map((m) => ({ ...m, quote: (ix && rangeOf(ix, m.start, Math.min(m.end, ix.T.length))?.toString().trim()) || '' }))
     pins = book.paintMarks()
   }
 
@@ -272,7 +269,7 @@
       const it = cached ?? (await fresh)
       if (it.redirect) return go(`/r/${it.redirect}`)
       item = it
-      if (it.realKind === 'md') shareLoad = loadShare()
+      if (it.realKind === 'md' || it.realKind === 'epub') shareLoad = loadShare()
       const markUrl = marksUrl(id, it.settings.s2t ?? (prefs.s2t && it.simplified))
       const freshMarks = getJson<Mark[]>(markUrl)
       freshMarks.catch(() => {})
@@ -1453,7 +1450,7 @@
               </button>
             </div>
           {/if}
-          {#if !guest && item?.realKind === 'md' && canShare}
+          {#if !guest && (item?.realKind === 'md' || item?.realKind === 'epub') && canShare}
             <label class="opt">
               <span>分享<small>拿到網址的人都能閱讀</small></span>
               <input type="checkbox" disabled={shareBusy} checked={!!share} onchange={(e) => changeShare(e.currentTarget, 'enabled')} />
