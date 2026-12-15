@@ -22,6 +22,8 @@ author: 測試作者
 
 ![外](https://cdn.example.com/ext.png)
 
+<img src="/api/img/map.json"><img src='/api/img/other.png'>
+
 第二段會被改掉的句子。
 
 [退訂](https://news.example.com/unsub)

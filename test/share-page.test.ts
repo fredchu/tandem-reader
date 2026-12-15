@@ -109,3 +109,19 @@ test('overlapping marks and attributes survive', () => {
   assert.doesNotThrow(() => parseHtmlTree(article(out)))
   assert.equal(htmlMarkIndex(article(out).replace(/<span class="note">[\s\S]*?<\/span>/g, '')).T, htmlMarkIndex(html).T)
 })
+
+test('strips personal links whatever the quoting or encoding', () => {
+  const html = `<p><a href='https://news.example.com/x'>單引號</a> <a href=https://news.example.com/y>沒引號</a> <a href="https://&#110;ews.example.com/z">數字寫法</a> <a href="//news.example.com/w">省略開頭</a> <a href="https://news.example.com./v">結尾點</a> <a href="https://[bad">壞網址</a> <a href='https://ok.example.com/&#117;nsubscribe'>換字</a> <a href="https://ok.example.com/keep">留著</a></p>`
+  const out = stripPersonalLinks(html, ['news.example.com'])
+  assert.equal(out.match(/<a /g)?.length, 1, out)
+  assert.ok(out.includes('href="https://ok.example.com/keep"'))
+  for (const t of ['單引號', '沒引號', '數字寫法', '省略開頭', '換字', '結尾點', '壞網址']) assert.ok(out.includes(t))
+})
+
+test('only real image files count as article images, whatever the quoting', () => {
+  const html = `<p><img src="/api/img/map.json"><img src='/api/img/a.png'><img src=/api/img/b.webp><img src="/api/img/c.PNG"></p>`
+  assert.deepEqual(shareImages(html), new Set(['a.png', 'b.webp', 'c.PNG']))
+  const out = page(html)
+  assert.ok(!out.includes('/api/'), out)
+  assert.ok(out.includes(`src="/s/${code}/img/a.png"`) && out.includes(`src="/s/${code}/img/b.webp"`))
+})

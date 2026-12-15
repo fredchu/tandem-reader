@@ -7,33 +7,51 @@ export const PERSONAL_LINK: RegExp[] = [/unsubscribe/i, /manage/i, /preferences/
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-const attrOf = (tag: string, name: string) => tag.match(new RegExp(`\\s${name}\\s*=\\s*"([^"]*)"`, 'i'))?.[1] ?? null
-const decode = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+// 屬性值三種寫法都認：雙引號、單引號、沒引號。文章可能夾帶原始 HTML，renderMd 不會統一寫法
+const attrRe = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`, 'i')
+const attrOf = (tag: string, name: string) => {
+  const m = tag.match(attrRe(name))
+  return m ? decode(m[1] ?? m[2] ?? m[3]) : null
+}
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' }
+function decode(s: string) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);?/gi, (whole, e: string) => {
+    if (e[0] !== '#') return NAMED[e.toLowerCase()] ?? whole
+    try { return String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) } catch { return whole }
+  })
+}
 const s2t = Converter({ from: 'cn', to: 'twp' })
 
+// 給預設開頭：//news.example.com/x 這種省略開頭的網址也要認得出主機
 function hostOf(href: string) {
-  try { return new URL(href).hostname.toLowerCase() } catch { return null }
+  try { return new URL(href, 'https://share.invalid/').hostname.toLowerCase().replace(/\.$/, '') } catch { return null }
 }
 
 export function stripPersonalLinks(html: string, domains: string[]): string {
   const ds = domains.map((d) => d.trim().toLowerCase()).filter(Boolean)
   return html.replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (whole, attrs: string, inner: string) => {
-    const href = decode(attrOf(' ' + attrs, 'href') ?? '')
+    const href = attrOf(' ' + attrs, 'href') ?? ''
     const text = decode(inner.replace(/<[^>]*>/g, ''))
     const host = hostOf(href)
-    const personal = PERSONAL_LINK.some((re) => re.test(href) || re.test(text)) || (host !== null && ds.some((d) => host === d || host.endsWith('.' + d)))
+    // 解析不了的網址一律拿掉：寧可多拿掉，不要漏
+    const personal = host === null || PERSONAL_LINK.some((re) => re.test(href) || re.test(text)) || ds.some((d) => host === d || host.endsWith('.' + d))
     return personal ? inner : whole
   })
 }
 
 const LOCAL_IMG = /^\/api\/img\/([^"/?#]+)$/
+// 只認圖檔：map.json 之類放在圖片資料夾的其他檔案不能借這條路拿到
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif)$/i
 
 export function shareImages(html: string): Set<string> {
   const out = new Set<string>()
   for (const m of html.matchAll(/<img\b[^>]*>/gi)) {
     const name = (attrOf(m[0], 'src') ?? '').match(LOCAL_IMG)?.[1]
     if (!name) continue
-    try { out.add(decodeURIComponent(name)) } catch { /* 壞掉的編碼不算本篇圖片 */ }
+    try {
+      const file = decodeURIComponent(name)
+      if (IMAGE_EXT.test(file)) out.add(file)
+    } catch { /* 壞掉的編碼不算本篇圖片 */ }
   }
   return out
 }
@@ -42,8 +60,9 @@ export function shareImages(html: string): Set<string> {
 // 連結帶 data-ui：文字索引會跳過它，加了這四個字劃線位置也不會偏
 function rewriteImages(html: string, code: string) {
   return html.replace(/<img\b[^>]*>/gi, (tag) => {
-    const src = decode(attrOf(tag, 'src') ?? '')
-    if (LOCAL_IMG.test(src)) return tag.replace(/(\ssrc\s*=\s*")\/api\/img\//i, `$1/s/${code}/img/`)
+    const src = attrOf(tag, 'src') ?? ''
+    const name = src.match(LOCAL_IMG)?.[1]
+    if (name) return tag.replace(attrRe('src'), ` src="${esc(`/s/${code}/img/${name}`)}"`)
     if (/^https?:\/\//i.test(src)) return `<a data-ui="" href="${esc(src)}" target="_blank" rel="noreferrer noopener">查看原圖</a>`
     return ''
   })

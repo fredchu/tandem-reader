@@ -12,7 +12,7 @@ import { runScan, scanState, finalPairs, ensureCueMap } from './scan.ts'
 import { updateRatings } from './ratings.ts'
 import { projectedMarks } from './marks.ts'
 import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
-import { readMd, renderMd, imgFile } from './md.ts'
+import { readMd, renderMd, imgFile, imageMap } from './md.ts'
 import { parseVtt } from '../shared/text.ts'
 import { deleteShare, latestItem, listShares, putShare, shareByCode, ShareError, shareFor, type Share } from './share.ts'
 import { notFoundPage, shareImages, sharePage, stripPersonalLinks } from './share-page.ts'
@@ -619,8 +619,8 @@ app.get('/s/:code', async (c) => {
 app.get('/s/:code/img/:name', (c) => {
   const a = sharedArticle(c.req.param('code'))
   const name = c.req.param('name')
-  // 只准本篇本文裡實際出現的圖
-  if (!a || !shareImages(renderMd(a.doc.body, cfg.images)).has(name)) return shareMissing(c)
+  // 只准本篇本文裡實際出現、而且是 renderMd 從遠端圖換成本機檔的那些（map.json 登記過的）
+  if (!a || !shareImages(renderMd(a.doc.body, cfg.images)).has(name) || !Object.values(imageMap(cfg.images)).includes(name)) return shareMissing(c)
   const f = imgFile(cfg.images, name)
   if (!f) return shareMissing(c)
   return c.body(new Uint8Array(readFileSync(f)), 200, { ...SHARE_HEADERS, 'Content-Type': MIME[extname(f).toLowerCase()] ?? 'image/jpeg' })
