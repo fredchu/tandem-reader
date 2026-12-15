@@ -23,7 +23,7 @@ author: 測試作者
 
 ![外](https://cdn.example.com/ext.png)
 
-<img src="/api/img/map.json"><img src='/api/img/other.png'>
+<img src="/api/img/map.json">
 
 第二段會被改掉的句子。
 
@@ -48,7 +48,7 @@ async function start(t: any, yaml: (dirs: { articles: string; books: string; ima
   writeFileSync(join(books, 'book.epub'), marksBook(['<p>電子書內容</p>']))
   writeFileSync(join(images, 'a.png'), 'PNG-A')
   writeFileSync(join(images, 'other.png'), 'PNG-OTHER')
-  writeFileSync(join(images, 'map.json'), JSON.stringify({ 'https://cdn.example.com/a.png': 'a.png' }))
+  writeFileSync(join(images, 'map.json'), JSON.stringify({ 'https://cdn.example.com/a.png': 'a.png', 'https://cdn.example.com/other.png': 'other.png' }))
   const config = join(dir, 'tandem.yaml')
   writeFileSync(config, yaml({ articles, books, images }))
   const url = `http://127.0.0.1:${await freePort()}`
