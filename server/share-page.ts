@@ -150,8 +150,8 @@ export function shareImages(html: string): Set<string> {
 }
 
 const STYLE = `
-:root{color-scheme:light dark;--card:#fff;--ink:#1a1a1a;--ink-2:#4d4d4d;--ink-3:#6e6e6e;--rule:#e6e0db;--blue:#1d5fa8;--mark:rgba(242,183,5,.42);--tape:#2a1c15}
-@media (prefers-color-scheme:dark){:root{--card:#1d1612;--ink:#e8ded6;--ink-2:#c9bcb2;--ink-3:#a8998d;--rule:#3a2a21;--blue:#6aa2e6;--tape:#120c09}img{filter:brightness(.85)}}
+:root{color-scheme:light dark;--card:#fff;--ink:#1a1a1a;--ink-2:#4d4d4d;--ink-3:#6e6e6e;--rule:#e6e0db;--blue:#1d5fa8;--mark:rgba(242,183,5,.42);--note-bg:rgba(29,95,168,.08);--tape:#2a1c15}
+@media (prefers-color-scheme:dark){:root{--card:#1d1612;--ink:#e8ded6;--ink-2:#c9bcb2;--ink-3:#a8998d;--rule:#3a2a21;--blue:#6aa2e6;--note-bg:rgba(106,162,230,.14);--tape:#120c09}img{filter:brightness(.85)}}
 *{box-sizing:border-box}
 html{background:var(--tape)}
 body{margin:0 auto;max-width:44rem;min-height:100vh;padding:2.5rem 1.5rem 3rem;background:var(--card);color:var(--ink);font:17px/1.85 "PingFang TC","Noto Sans TC","Microsoft JhengHei",-apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%;overflow-wrap:anywhere}
@@ -165,7 +165,7 @@ article pre{overflow-x:auto}
 article table{border-collapse:collapse;display:block;overflow-x:auto}
 article td,article th{border:1px solid var(--rule);padding:.3em .6em}
 mark{background:var(--mark);color:inherit}
-.note{color:var(--blue);border-bottom:2px solid var(--blue);font-size:.88em;margin-left:.3em}
+.note{color:var(--ink-2);background:var(--note-bg);border-radius:4px;padding:.05em .4em;font-size:.85em;margin-left:.3em}
 footer{border-top:1px solid var(--rule);margin-top:2.5rem;padding-top:1rem;color:var(--ink-3);font-size:.8rem;text-align:center}
 @media (max-width:600px){body{padding:1.5rem 1.1rem 2rem;font-size:16px}header h1{font-size:1.35rem}}
 `
@@ -192,7 +192,12 @@ export function sharePage(o: { code: string; title: string; author: string | nul
   }
   const title = convert ? convert(o.title) : o.title
   const author = o.author ? (convert ? convert(o.author) : o.author) : ''
-  return doc(title, `<header><h1>${esc(title)}</h1>${author ? `<p>${esc(author)}</p>` : ''}</header>
+  // 文章一開頭就是同名標題：頁首不再重複
+  const first = content.match(/^\s*<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>/)?.[1]
+  const squash = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&[a-z]+;|&#\w+;|\s/gi, '')
+  const repeated = first !== undefined && squash(first) === squash(esc(title))
+  const head = `${repeated ? '' : `<h1>${esc(title)}</h1>`}${author ? `<p>${esc(author)}</p>` : ''}`
+  return doc(title, `${head ? `<header>${head}</header>` : ''}
 <article>${content}</article>
 <footer>由並讀分享</footer>`)
 }

@@ -211,3 +211,19 @@ test('image inside a link does not nest links; marks skip ui text', () => {
   assert.equal(nested.match(/<a /g)?.length, 1, nested)
   assert.ok(nested.includes('外內'))
 })
+
+test('header skips the title when the article already opens with it', () => {
+  const same = page('<h1 id="sec-1">標 題</h1><p>內文</p>')
+  assert.equal(same.match(/標 ?題<\/h1>/g)?.length, 1, same)
+  assert.ok(same.includes('<p>作者</p>'))
+  assert.ok(!page('<h1>標題</h1>', { author: null }).includes('<header>'))
+  const later = page('<p>前言</p><h1>標題</h1>')
+  assert.equal(later.match(/標題<\/h1>/g)?.length, 2)
+  const simp = page('<h2>简体标题</h2><p>x</p>', { title: '简体标题', s2t: true })
+  assert.equal(simp.match(/簡體標題<\/h/g)?.length, 1, simp)
+})
+
+test('notes do not look like links', () => {
+  const css = page('<p>x</p>').match(/\.note\{([^}]*)\}/)![1]
+  assert.ok(!/border-bottom|underline|var\(--blue\)/.test(css), css)
+})
