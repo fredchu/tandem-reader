@@ -855,6 +855,8 @@
     marks = book!.marks = marks.filter((x) => x.id !== m.id)
     void cacheMarks(id, marks, item?.settings.s2t ?? (prefs.s2t && simplified))
     pins = book!.paintMarks()
+    // 下一個畫面再畫一次：同 createMark，iPhone 有時不會因為標記改變而重畫
+    requestAnimationFrame(() => book && (pins = book.paintMarks()))
     picked = null
     editing = null
   }
