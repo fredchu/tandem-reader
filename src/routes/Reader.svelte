@@ -1190,6 +1190,12 @@
       }
       return
     }
+    // 訪客的唯讀備註框：焦點不在框裡（沒點進去）也要能用 Esc 收起
+    if (guest && editing && e.key === 'Escape') {
+      e.preventDefault()
+      editing = null
+      return
+    }
     if ((e.target as HTMLElement).closest('input,textarea')) return
     if (!guest && e.key === ' ' && item?.audio) {
       e.preventDefault()
