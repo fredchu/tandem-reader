@@ -242,3 +242,17 @@ test('external image whose address is personal is dropped, not linked', () => {
   assert.equal(body.match(/查看原圖/g)?.length, 1)
   assert.ok(!/news|unsubscribe/i.test(stripPersonalLinks(html, ['news.example.com'])))
 })
+
+test('broken or deeply nested percent-encoding cannot hide the recipient domain', () => {
+  let deep = 'news.example.com'
+  for (let i = 0; i < 8; i++) deep = encodeURIComponent(deep).replace(/\./g, '%2E')
+  const html = `<p><a href="https://t.example.org/r?bad=%ZZ&amp;e=fred%40news%2Eexample%2Ecom">壞碼</a><a href="https://t.example.org/r?e=${deep}">八層</a><img src="https://t.example.org/o.png?x=%E0%A4%A&amp;e=news%2Eexample%2Ecom"><a href="https://ok.example.com/a?q=%ZZ">留</a></p>`
+  const body = article(page(html, { stripDomains: ['news.example.com'] }))
+  assert.equal(body.match(/<a /g)?.length, 1, body)
+  assert.ok(body.includes('壞碼') && body.includes('八層'))
+  assert.ok(!/news%2Eexample|o\.png/i.test(body), body)
+  let huge = 'ok.example.com'
+  for (let i = 0; i < 25; i++) huge = encodeURIComponent(huge).replace(/\./g, '%2E')
+  const capped = article(page(`<p><a href="https://t.example.org/r?e=${huge}">太多層</a><a href="https://t.example.org/r?bad=%ZZ&amp;w=%E9%80%80%E8%A8%82">中文</a></p>`))
+  assert.ok(!capped.includes('<a '), capped)
+})

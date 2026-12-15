@@ -24,13 +24,16 @@ function personal(href: string, text: string, domains: string[]) {
   if (!/^https?:/i.test(href)) return true // 只留 http／https：javascript:、data:、mailto: 一律拿掉連結
   let host: string
   try { host = new URL(href).hostname.toLowerCase().replace(/\.$/, '') } catch { return true } // 解析不了：寧可多拿掉
-  // 百分比編碼可以一層包一層：解到不再變為止，每一層都比對
+  // 百分比編碼可以一層包一層，也可以夾壞碼讓整段解碼失敗：一次只解一個 %XX、壞的跳過，解到不再變為止，每一層都比對。
+  // 還能正常解成 UTF-8 的那層也留一份，中文字樣（退訂）才比得到。解了 20 層還在變：當成個人的
   const forms = [href]
-  for (let i = 0; i < 5; i++) {
-    let next: string
-    try { next = decodeURIComponent(forms[forms.length - 1]) } catch { break }
-    if (next === forms[forms.length - 1]) break
+  for (let cur = href, i = 0; ; i++) {
+    const next = cur.replace(/%[0-9a-f]{2}/gi, (m) => String.fromCharCode(parseInt(m.slice(1), 16)))
+    if (next === cur) break
+    if (i >= 20) return true
+    forms.push(cur.replace(/(?:%[0-9a-f]{2})+/gi, (run) => { try { return decodeURIComponent(run) } catch { return run } }))
     forms.push(next)
+    cur = next
   }
   const lower = forms.map((f) => f.toLowerCase())
   // 網址任何地方（含 query 裡的信箱）出現收件網域就拿掉
