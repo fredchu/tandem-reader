@@ -2,7 +2,7 @@
 // 只讀不寫：不准用 itemDetail（它會帶私人欄位，還會在讀取時配書庫編號）
 import { parseHtmlTree, type Node } from './marks.ts'
 import { indexTree, indexWords } from '../shared/mark-index.ts'
-import { GREETING, NEWSLETTER, s2t, type guestArticle } from './share-page.ts'
+import { GREETING_BLOCK, NEWSLETTER, isGreeting, s2t, type guestArticle } from './share-page.ts'
 
 export const GUEST_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
@@ -316,22 +316,27 @@ const squash = (s: string) => s.replace(/\s/g, '')
 export function describe(html: string, o: { title: string; domains: string[]; convert: Convert; headings?: boolean }) {
   let root: Node
   try { root = parseHtmlTree(html) } catch { return '' }
-  const blocks: { tag: string; text: string; firstBreak: number }[] = []
+  // plain：這段和它外層的區塊都是 p 或 div，才可能是稱呼
+  const blocks: { tag: string; plain: boolean; text: string; firstBreak: number }[] = []
   let cur = ''
   let firstBreak: number | undefined
-  const flush = (tag: string) => {
-    if (cur.trim()) blocks.push({ tag, text: cur, firstBreak: firstBreak ?? cur.length })
+  const flush = (tag: string, plain: boolean) => {
+    if (cur.trim()) blocks.push({ tag, plain, text: cur, firstBreak: firstBreak ?? cur.length })
     cur = ''
     firstBreak = undefined
   }
-  const walk = (n: Node, tag: string) => {
+  const walk = (n: Node, tag: string, plain: boolean) => {
     if (n.tag === '#text') return void (cur += n.text)
     if (n.attrs['data-ui'] !== undefined) return
     if (n.tag === 'br') firstBreak ??= cur.length
-    if (BLOCK.has(n.tag)) { flush(tag); n.children.forEach((c) => walk(c, n.tag)); flush(n.tag) } else n.children.forEach((c) => walk(c, tag))
+    if (!BLOCK.has(n.tag)) return void n.children.forEach((c) => walk(c, tag, plain))
+    const inner = plain && GREETING_BLOCK.has(n.tag)
+    flush(tag, plain)
+    n.children.forEach((c) => walk(c, n.tag, inner))
+    flush(n.tag, inner)
   }
-  walk(root, 'p')
-  flush('p')
+  walk(root, 'p', true)
+  flush('p', true)
   const domains = o.domains.map((d) => d.trim().toLowerCase()).filter(Boolean)
   const title = squash(o.title)
   const parts: string[] = []
@@ -343,9 +348,10 @@ export function describe(html: string, o: { title: string; domains: string[]; co
     const lower = text.toLowerCase()
     if (NEWSLETTER.test(text) || domains.some((d) => lower.includes(d))) continue
     // 稱呼可能獨立成段，也可能只用第一個 br 隔開正文。
-    if (!parts.length) {
+    // 只看第一個有字的一般段落；引文、程式碼這類照留
+    if (!parts.length && b.plain) {
       const line = normalize(b.text.slice(0, b.firstBreak))
-      if (GREETING.test(line) && [...line].length <= 40) text = normalize(b.text.slice(b.firstBreak))
+      if (isGreeting(line)) text = normalize(b.text.slice(b.firstBreak))
     }
     const sentences = text.match(/[^。！？!?；;]+[。！？!?；;]*/g) ?? []
     const kept = sentences.filter((x) => !LINKY.test(x)).map((x) => x.trim()).filter(Boolean)

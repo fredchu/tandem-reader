@@ -54,38 +54,57 @@ const before = (a: Point, b: Point) => a.o < b.o || (a.o === b.o && a.off <= b.o
 // 判斷與輸出都在同一棵解析樹上做：判斷看到的屬性就是會輸出的屬性，不會被藏在別的屬性值裡的字騙
 // guest：訪客閱讀器用。輸出原文（簡轉繁交給前端做），位置照 convert 數；連結一律補 noreferrer
 export const NEWSLETTER = /(在|於|用)?瀏覽器(中|裡)?(開啟|打開|查看|閱讀|觀看)|浏览器|view\s*(it\s*)?in\s*(your\s*)?browser|退訂|退订|取消訂閱|取消订阅|unsubscribe|manage\s+(your\s+)?(subscription|preferences|email)/i
-export const GREETING = /^(?:(?:dear|hi|hello)\s+|[親亲][愛爱]的\s*)\S.*[,，:：]$/iu
+// 稱呼：開頭是 Dear／Hi／Hello／親愛的，中間不准任何標點，只准最後一個字是逗號或冒號，40 字內。
+// 中間有標點的（「Hi 大家好，今天…：」）是正文，不算
+const GREETING = /^(?:(?:dear|hi|hello)\s+|[親亲][愛爱]的\s*)[^\s,，:：.。!！?？;；][^,，:：.。!！?？;；]*[,，:：]$/iu
+export const isGreeting = (line: string) => GREETING.test(line) && [...line].length <= 40
+// 只有一般段落裡的才可能是稱呼；引文、程式碼、清單、表格裡的不算
+export const GREETING_BLOCK = new Set(['p', 'div'])
 const TEXT_BLOCK = new Set(['p', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'td', 'th', 'pre', 'dd', 'dt', 'figcaption', 'section', 'article', 'tr', 'ul', 'ol', 'table'])
 
 // 訪客版拿掉開頭的電子報稱呼（跟預覽描述同一條規則）：跳過標題與「在瀏覽器開啟」這類段落後，
 // 第一個有字的段落整段是稱呼就整段拿掉；只有第一個 br 前那行是稱呼就拿掉那行和 br。回傳要略過的節點
 function greetingNodes(root: Node, domains: string[]): Set<Node> {
-  type Block = { tag: string; text: string; nodes: { n: Node; at: number }[]; br: Node | null; brAt: number }
+  // plain：這段和它外層的區塊都是 p 或 div；el：整段就是這個元素（中間沒夾別的區塊）
+  type Block = { tag: string; plain: boolean; el: Node | null; text: string; nodes: { n: Node; at: number }[]; br: Node | null; brAt: number }
   const blocks: Block[] = []
-  let cur: Block = { tag: 'p', text: '', nodes: [], br: null, brAt: -1 }
-  const flush = (tag: string) => {
-    if (cur.text.trim()) blocks.push({ ...cur, tag })
-    cur = { tag, text: '', nodes: [], br: null, brAt: -1 }
+  const fresh = (): Block => ({ tag: 'p', plain: true, el: null, text: '', nodes: [], br: null, brAt: -1 })
+  let cur = fresh()
+  let split = false
+  const flush = (tag: string, plain: boolean, el: Node | null) => {
+    if (cur.text.trim()) blocks.push({ ...cur, tag, plain, el })
+    cur = fresh()
   }
-  const walk = (n: Node, tag: string) => {
+  const walk = (n: Node, tag: string, plain: boolean) => {
     if (n.tag === '#text') { cur.nodes.push({ n, at: cur.text.length }); cur.text += n.text; return }
     if (n.attrs['data-ui'] !== undefined || DROP.has(n.tag)) return
     if (n.tag === 'br' && !cur.br) { cur.br = n; cur.brAt = cur.text.length }
-    if (TEXT_BLOCK.has(n.tag)) { flush(tag); n.children.forEach((c) => walk(c, n.tag)); flush(n.tag) } else n.children.forEach((c) => walk(c, tag))
+    if (!TEXT_BLOCK.has(n.tag)) return void n.children.forEach((c) => walk(c, tag, plain))
+    const inner = plain && GREETING_BLOCK.has(n.tag)
+    flush(tag, plain, null)
+    split = false
+    n.children.forEach((c) => walk(c, n.tag, inner))
+    // 裡面沒有別的區塊，這段文字就是整個元素
+    const whole = !split
+    flush(n.tag, inner, whole ? n : null)
+    split = true
   }
-  walk(root, 'p')
-  flush('p')
+  walk(root, 'p', true)
+  flush('p', true, null)
   const normalize = (s: string) => s.replace(/\s+/g, ' ').trim()
   for (const b of blocks) {
     if (/^h[1-6]$/.test(b.tag)) continue
     const text = normalize(b.text), lower = text.toLowerCase()
     if (NEWSLETTER.test(text) || domains.some((d) => lower.includes(d))) continue
+    // 第一個有字的段落不是一般段落（引文、程式碼…）：停，不往後找
+    if (!b.plain) return new Set()
     const cut = b.br ? b.brAt : b.text.length
-    const line = normalize(b.text.slice(0, cut))
-    if (!(GREETING.test(line) && [...line].length <= 40)) return new Set()
+    if (!isGreeting(normalize(b.text.slice(0, cut)))) return new Set()
     // 稱呼那行的文字節點一定整個在 br 前面（br 是節點的分界）
     const skip = new Set(b.nodes.filter((x) => x.at < cut).map((x) => x.n))
     if (b.br) skip.add(b.br)
+    // 整段都是稱呼：連段落元素一起拿掉，不留空段（字本來就不送，位置不受影響）
+    else if (b.el) skip.add(b.el)
     return skip
   }
   return new Set()

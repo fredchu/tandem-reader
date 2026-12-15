@@ -577,3 +577,35 @@ test('logged-in share page keeps the greeting (only the guest copy drops it)', (
   const html = sharePage({ code, title: '週報', author: null, html: '<p><strong>Dear Alex Doe,</strong><br>本週重點。</p>', marks: null, notes: false, s2t: false })
   assert.ok(html.includes('Dear Alex Doe,'), html)
 })
+
+// verifier review-epub.md 第八節：正文開頭長得像稱呼，不可以刪
+const NOT_GREETINGS = [
+  '<p>Hi 大家好，今天想跟大家聊聊這週的三個觀察：</p>',
+  '<p>Hi 各位，今天市場突然大跌，</p>',
+  '<p>親愛的讀者，今天我們來看三個數字：</p>',
+  '<p>親愛的，我把小孩縮小了，劇情如下：</p>',
+  '<p>Dear reader, here are 3 numbers:</p>',
+  "<p>Hello everyone, let's look at this:</p>",
+  '<p>Hi 大家好，今天先看第一張圖：<br>這張圖顯示了趨勢。</p>',
+  '<h1>書信史</h1><blockquote>Dear John,</blockquote>',
+  '<h1>寫作範例</h1><pre>Dear Sir,</pre>',
+  '<blockquote><p>Dear John,</p></blockquote><p>正文。</p>',
+]
+
+test('review B5: openings that only look like greetings stay in the guest copy and the preview', () => {
+  for (const html of NOT_GREETINGS) {
+    const a = guestArticle(html, { code, domains: [], convert: null })
+    assert.equal(htmlMarkIndex(a.html).T, htmlMarkIndex(html).T, `${html} → ${a.html}`)
+    const first = htmlMarkIndex(html.replace(/<h1>.*?<\/h1>/, '')).T.slice(0, 4)
+    // 預覽描述也不刪（跟文章標題不同的標題本來就會留在描述裡）
+    assert.ok(indexWords(describe(html, { title: 'x', domains: [], convert: null })).includes(first), html)
+  }
+})
+
+test('review N8: a whole-paragraph greeting leaves no empty paragraph, marks still 0 offset', () => {
+  const html = '<p>Dear Alex Doe,</p><p>本週重點要劃線。</p>'
+  const a = guestArticle(html, { code, domains: [], convert: null })
+  assert.ok(!/<p>\s*<\/p>/.test(a.html), a.html)
+  const marks = guestMarks([stored({ ...pos(html, '重點要劃線'), quote: '重點要劃線' })], a, { marks: true, notes: false, convert: null })
+  assert.equal(client(a.html, false).slice(marks[0].start, marks[0].end), indexWords('重點要劃線'))
+})
