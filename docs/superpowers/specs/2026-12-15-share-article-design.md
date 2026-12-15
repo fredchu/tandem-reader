@@ -31,7 +31,7 @@ Fred 想把並讀裡的單篇文章（電子報、Podcast 整理、Allen 報告�
 ## 限制
 
 - 並讀現在整站在 Cloudflare Access 後面，伺服器自己也驗 Access 的簽名（`server/access.ts`）；設了密碼時 `/api/*` 還要 cookie（`server/main.ts` 的登入段）。
-- 公開網址做法是 A 案（Fred 選定）：同一個網域 `<ç¶²å>/s/<隨機碼>`，Cloudflare 只對 `/s/` 路徑免登入。這是對外設定的改動，**動 Cloudflare 前要再問 Fred 一次**。
+- 公開網址做法是 A 案（Fred 選定）：同一個網域 `<網域>/s/<隨機碼>`，Cloudflare 只對 `/s/` 路徑免登入。這是對外設定的改動，**動 Cloudflare 前要再問 Fred 一次**。
 - 這個 repo 是公開的 GitHub repo：規格、程式、測試裡不准出現私人網址、Tailscale 位址、帳號。網域在文件裡用 `<網域>` 代稱。
 
 ## 做法比較（Fred 選 A）
