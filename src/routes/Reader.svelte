@@ -2,6 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte'
   import { Book, getS2T, convertTree, type Item, type Mark } from '../reader/engine'
   import { getJson, pickPos as newest, cachedJson, send, savePos, localPos, beacon, flush, conn, plainError, type Pos } from '../lib/api'
+  import { sharingEnabled, getShare, putShare, deleteShare, type ShareView } from '../lib/api'
   import { native, nativeOwns, matches, loadFor } from '../reader/native'
   import { browser, subscribePlayer, player, now, toast, go } from '../lib/session.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
@@ -230,6 +231,7 @@
       const it = cached ?? (await fresh)
       if (it.redirect) return go(`/r/${it.redirect}`)
       item = it
+      if (it.realKind === 'md') shareLoad = loadShare()
       const markUrl = marksUrl(id, it.settings.s2t ?? (prefs.s2t && it.simplified))
       const freshMarks = getJson<Mark[]>(markUrl)
       freshMarks.catch(() => {})
@@ -891,9 +893,60 @@
   }
 
   // ---------- 顯示設定 ----------
+  let share = $state<ShareView | null>(null)
+  let shareLoad: Promise<void> | undefined
+  let canShare = $state(false)
+  let shareBusy = $state(false)
+  async function loadShare() {
+    try {
+      if (!(await sharingEnabled())) return
+      share = await getShare(id)
+      canShare = true
+    } catch {
+      // 離線時無法確認分享狀態，不顯示開關。
+    }
+  }
+
+  async function changeShare(input: HTMLInputElement | null, option: 'enabled' | 'marks' | 'notes' | 's2t') {
+    if (!item || shareBusy) return
+    const checked = input?.checked
+    // 伺服器確認後才顯示新狀態。
+    if (input) input.checked = !input.checked
+    shareBusy = true
+    try {
+      if (option === 'enabled' && share) {
+        if (!(await deleteShare(share.code))) throw new Error()
+        share = null
+      } else {
+        const marks = option === 'marks' ? !!checked : share?.marks ?? true
+        share = await putShare(id, {
+          marks,
+          notes: marks && (option === 'notes' ? !!checked : share?.notes ?? true),
+          s2t: item.settings.s2t ?? (prefs.s2t && simplified),
+        })
+      }
+    } catch {
+      toast('無法更新分享，請重新確認分享狀態')
+    } finally {
+      shareBusy = false
+    }
+  }
+
+  async function copyShare(url: string) {
+    try {
+      await navigator.clipboard.writeText(url)
+      toast('已複製')
+    } catch {
+      toast('無法複製，請手動選取網址')
+    }
+  }
+
   async function setS2T(v: boolean) {
     if (!item || !book) return
     item.settings = { ...item.settings, s2t: v }
+    void shareLoad?.then(() => {
+      if (share) void changeShare(null, 's2t')
+    })
     await send('PUT', `/api/settings/${id}`, item.settings).catch(() => null)
     const tp = book.topPos()
     book.s2t = v ? await getS2T() : null
@@ -1326,7 +1379,7 @@
           {#if item && (item.lang === 'zh' || item.lang === 'bi')}
             <label class="opt">
               <span>簡體轉成繁體顯示<small>{simplified ? '這本是簡體' : '只在偵測到簡體時轉'}</small></span>
-              <input type="checkbox" checked={item.settings.s2t ?? (prefs.s2t && simplified)} onchange={(e) => setS2T(e.currentTarget.checked)} />
+              <input type="checkbox" disabled={shareBusy} checked={item.settings.s2t ?? (prefs.s2t && simplified)} onchange={(e) => setS2T(e.currentTarget.checked)} />
             </label>
           {/if}
           {#if item}
@@ -1336,6 +1389,23 @@
                 {#if saving >= 0}<span class="cond">{saving}%</span>{:else if downloading !== null}下載中 <span class="cond">{Math.round(downloading * 100)}%</span>{:else if offline || notice === newer}<Icon name="trash" size={16} /> 移除{:else}<Icon name="save" size={16} /> 存下來{/if}
               </button>
             </div>
+          {/if}
+          {#if item?.realKind === 'md' && canShare}
+            <label class="opt">
+              <span>分享<small>拿到網址的人都能閱讀</small></span>
+              <input type="checkbox" disabled={shareBusy} checked={!!share} onchange={(e) => changeShare(e.currentTarget, 'enabled')} />
+            </label>
+            {#if share}
+              <div class="opt">
+                <label>帶劃線 <input type="checkbox" disabled={shareBusy} checked={share.marks} onchange={(e) => changeShare(e.currentTarget, 'marks')} /></label>
+                <label>帶備註 <input type="checkbox" disabled={shareBusy || !share.marks} checked={share.marks && share.notes} onchange={(e) => changeShare(e.currentTarget, 'notes')} /></label>
+              </div>
+              {@const url = share.url}
+              <div class="opt share-url">
+                <small>{url}</small>
+                <button class="btn" disabled={shareBusy} onclick={() => copyShare(url)}>複製網址</button>
+              </div>
+            {/if}
           {/if}
           <ViewPanel {canColumns} zh={bookVertical || item?.lang === 'zh' || item?.lang === 'bi'} onlayout={relayout} />
         {:else}
@@ -2247,6 +2317,11 @@
     padding: 14px 18px;
     border-bottom: 1px solid var(--rule);
     font-size: 15px;
+  }
+  .share-url {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
   }
   .opt small {
     display: block;

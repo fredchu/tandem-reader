@@ -147,6 +147,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url)
   if (url.origin !== location.origin) return
   const p = url.pathname
+  if (p.startsWith('/s/') || p === '/robots.txt') return
   if (p.startsWith('/api/audio/')) return e.respondWith(audio(req))
   if (/^\/api\/(doc|css|file|img|cover|vtt|md)\//.test(p)) return e.respondWith(cacheFirst(req))
   if (p.startsWith('/api/item/') && url.searchParams.has('saved')) return e.respondWith(cacheFirst(req))

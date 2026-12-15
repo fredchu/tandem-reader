@@ -1,7 +1,7 @@
 <script lang="ts">
   import { native } from '../reader/native'
   import { onMount } from 'svelte'
-  import { getJson, send } from '../lib/api'
+  import { getJson, send, sharingEnabled, listShares, deleteShare, type ShareView } from '../lib/api'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { savedList, removeItem, storageInfo, type Saved } from '../lib/offline'
   import { go, toast } from '../lib/session.svelte'
@@ -34,6 +34,36 @@
       }
     } finally {
       checking = false
+    }
+  }
+
+  let shares = $state<ShareView[]>([])
+  let closing = $state<string | null>(null)
+  onMount(async () => {
+    if (await sharingEnabled().catch(() => false)) {
+      shares = await listShares().catch(() => {
+        toast('無法載入分享清單')
+        return []
+      })
+    }
+  })
+  async function closeShare(code: string) {
+    closing = code
+    try {
+      if (!(await deleteShare(code))) throw new Error()
+      shares = shares.filter((s) => s.code !== code)
+    } catch {
+      toast('無法關掉分享，請重新確認分享狀態')
+    } finally {
+      closing = null
+    }
+  }
+  async function copyShare(url: string) {
+    try {
+      await navigator.clipboard.writeText(url)
+      toast('已複製')
+    } catch {
+      toast('無法複製網址')
     }
   }
 
@@ -102,6 +132,21 @@
       </div>
     {/each}
   </section>
+
+  {#if shares.length}
+    <section>
+      <h2>分享中的文章</h2>
+      {#each shares as share (share.code)}
+        <div class="opt share">
+          <span>{share.title ?? '文章已不在書庫'}
+            <small>{share.marks ? (share.notes ? '帶劃線、帶備註' : '帶劃線') : '只有文章'}</small>
+          </span>
+          <button class="btn" onclick={() => copyShare(share.url)}>複製網址</button>
+          <button class="btn" disabled={closing !== null} onclick={() => closeShare(share.code)}>關掉</button>
+        </div>
+      {/each}
+    </section>
+  {/if}
 
   <section>
     <h2>書櫃</h2>
@@ -177,6 +222,13 @@
     padding: 14px 0;
     border-bottom: 1px solid var(--rule);
     font-size: 15px;
+  }
+  .share {
+    flex-wrap: wrap;
+  }
+  .share span {
+    flex: 1 1 14em;
+    overflow-wrap: anywhere;
   }
   .opt a {
     color: var(--ink);

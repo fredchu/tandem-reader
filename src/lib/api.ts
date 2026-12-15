@@ -56,6 +56,42 @@ export async function send(method: string, url: string, body?: unknown) {
   return r
 }
 
+type ShareOptions = { marks: boolean; notes: boolean; s2t: boolean }
+export type ShareView = ShareOptions & {
+  code: string
+  item: string | null
+  title: string | null
+  url: string
+  created: number
+}
+
+export async function sharingEnabled() {
+  return !!(await getJson<{ publicBase: string | null }>('/api/me')).publicBase
+}
+
+export async function getShare(id: string): Promise<ShareView | null> {
+  const view = await getJson<ShareView | { code?: never }>(`/api/share/${id}`)
+  return view.code ? view : null
+}
+
+export async function putShare(id: string, options: ShareOptions): Promise<ShareView> {
+  const url = `/api/share/${id}`
+  const response = await send('PUT', url, options)
+  if (!response.ok) throw new HttpError(response.status, url)
+  return response.json()
+}
+
+export async function deleteShare(code: string) {
+  const url = `/api/shares/${code}`
+  const response = await send('DELETE', url)
+  if (!response.ok) throw new HttpError(response.status, url)
+  return (await response.json()).ok as boolean
+}
+
+export function listShares() {
+  return getJson<ShareView[]>('/api/shares')
+}
+
 export type Pos = { ch: number; off?: number; ctx?: string; cue?: number; sec?: number; frac?: number; at: number }
 
 const PENDING = 'tandem:pending'
