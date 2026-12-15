@@ -599,6 +599,8 @@ const SHARE_HEADERS = {
 const shareMissing = (c: Context) => c.body(notFoundPage(), 404, { ...SHARE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' })
 // 碼 → 最新版文章；碼不對、已關、文章不在書庫或不是 md 都回 null
 function sharedArticle(code: string) {
+  // 拿掉 publicBase＝分享功能整個關掉，之前建的網址也一起失效
+  if (!cfg.publicBase) return null
   const s = shareByCode(db, code)
   const latest = s && latestItem(db, s.item)
   const v = latest ? getVer(latest) : undefined

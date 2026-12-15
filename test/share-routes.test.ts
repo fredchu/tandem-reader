@@ -7,6 +7,7 @@ import { request } from 'node:http'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import Database from 'better-sqlite3'
 import { marksBook } from './fixtures/marks-book.ts'
 import { htmlMarkIndex } from '../server/marks.ts'
 import { indexWords } from '../shared/mark-index.ts'
@@ -99,7 +100,7 @@ async function start(t: any, yaml: (dirs: { articles: string; books: string; ima
     })
     req.on('error', fail); req.end()
   })
-  return { url, file, send, api, scanned, raw }
+  return { url, file, data, images, send, api, scanned, raw }
 }
 
 const anon = {} as Record<string, string>
@@ -294,4 +295,15 @@ sources:
   assert.equal((await s.send(`/api/share/${md}`)).status, 404)
   assert.equal((await s.send(`/api/share/${md}`, 'PUT', { marks: true, notes: true, s2t: false })).status, 404)
   assert.equal((await s.send('/api/shares')).status, 404)
+  // 拿掉 publicBase＝全部分享停用：之前建的分享網址也打不開
+  const db = new Database(join(s.data, 'user.db'))
+  const code = 'D'.repeat(22)
+  db.prepare('insert into shares(code, user, item, marks, notes, s2t, created) values (?, ?, ?, 1, 1, 0, 1)').run(code, 'me', md)
+  db.close()
+  for (const p of [`/s/${code}`, `/s/${code}/img/a.png`]) {
+    const r = await s.send(p, 'GET', undefined, {})
+    assert.equal(r.status, 404, p)
+    assert.equal(r.headers.get('cache-control'), 'no-store')
+    assert.ok((await r.text()).includes('這個分享已關閉或不存在'))
+  }
 })
