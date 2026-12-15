@@ -55,6 +55,7 @@ export function guestMarks(rows: Stored[], a: ReturnType<typeof guestArticle>, o
 
 const BLOCK = new Set(['p', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'td', 'th', 'pre', 'dd', 'dt', 'figcaption', 'section', 'article', 'tr', 'ul', 'ol', 'table'])
 const NEWSLETTER = /(在|於|用)?瀏覽器(中|裡)?(開啟|打開|查看|閱讀|觀看)|浏览器|view\s*(it\s*)?in\s*(your\s*)?browser|退訂|退订|取消訂閱|取消订阅|unsubscribe|manage\s+(your\s+)?(subscription|preferences|email)/i
+const GREETING = /^(?:(?:dear|hi|hello)\s+|[親亲][愛爱]的\s*)\S.*[,，:：]$/iu
 const LINKY = /https?:\/\/|www\.|[\w.+-]+@[\w-]+(\.[\w-]+)+/i
 const squash = (s: string) => s.replace(/\s/g, '')
 
@@ -80,6 +81,8 @@ export function describe(html: string, o: { title: string; domains: string[]; co
     if (/^h[1-6]$/.test(b.tag) && squash(o.convert ? o.convert(text) : text) === title) continue
     const lower = text.toLowerCase()
     if (NEWSLETTER.test(text) || domains.some((d) => lower.includes(d))) continue
+    // 電子報開頭可能直接稱呼收件人，略過頁首後才判斷第一段。
+    if (!parts.length && GREETING.test(text) && [...text].length <= 40) continue
     const sentences = text.match(/[^。！？!?；;]+[。！？!?；;]*/g) ?? []
     const kept = sentences.filter((x) => !LINKY.test(x)).map((x) => x.trim()).filter(Boolean)
     if (kept.length) parts.push(kept.join(''))

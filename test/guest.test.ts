@@ -518,3 +518,16 @@ test('guest page keeps multiline titles on one line in preview attributes', () =
     assert.ok(out.includes(`"${key}" content="甲 乙 丙 丁">`), key)
   }
 })
+
+test('preview description skips short opening greetings after newsletter headers', () => {
+  const options = { title: '週報', domains: [], convert: null }
+  for (const greeting of ['Dear Alex Doe,', 'Hi Alex:', 'HELLO <strong>Alex Doe</strong>，', '親愛的阿明：', '亲爱的 Alex，', 'Dear ' + 'A'.repeat(34) + ',']) {
+    const html = `<h1>週報</h1><p>在瀏覽器開啟</p><p>${greeting}</p><p>本週重點。</p>`
+    assert.equal(describe(html, options), '本週重點。', greeting)
+  }
+  assert.equal(describe('<p>Dear Alex Doe,</p>', options), '')
+  assert.equal(describe('<p>範例。</p><p>Dear Alex Doe,</p>', options), '範例。 Dear Alex Doe,')
+  for (const text of ['History of reading:', 'Hello World。', 'Dear ' + 'A'.repeat(35) + ',']) {
+    assert.equal(describe(`<p>${text}</p>`, options), text)
+  }
+})
