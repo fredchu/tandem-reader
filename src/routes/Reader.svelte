@@ -236,7 +236,7 @@
       await tick()
       book = new Book(it, host, root, styleHost)
       await Promise.all([book.loadCues(), native?.ready])
-      if (mine && native?.paused(id)) pausedGen = native.confirmed?.gen
+      if (native?.paused(id)) pausedGen = native.confirmed?.gen
       marks = book.marks = (cached ? (await cachedJson<Mark[]>(markUrl)) ?? (await cachedJson<Mark[]>(`/api/marks/${id}`)) : null) ?? (await freshMarks.catch(() => []))
       const pos = pickPos(it)
       seenAt = pos?.at ?? 0
@@ -467,7 +467,7 @@
     if (!p) return
     lastGood = p
     if (native?.readyReceived && nativeOwns(id)) {
-      if (readMoved && mine && native?.readPos(id, p)) readMoved = false
+      if (readMoved && native.readPos(id, p, mine)) readMoved = false
       moved = false
       return
     }
@@ -486,7 +486,7 @@
   // 這個畫面看過的最新進度時間：回到前景時，別處比它新才跳過去
   let seenAt = 0
   const markRead = () => {
-    if (mine && native?.paused(id)) readMoved = true
+    if (native?.paused(id)) readMoved = true
   }
   const markUser = () => {
     markRead()
@@ -530,7 +530,7 @@
   let following = false
   function playerChanged() {
     if (native) {
-      const gen = mine && native.paused(id) ? native.confirmed?.gen : undefined
+      const gen = native.paused(id) ? native.confirmed?.gen : undefined
       if (gen !== pausedGen) {
         pausedGen = gen
         readMoved = moved = false
@@ -575,7 +575,11 @@
     return true
   }
   function toggle() {
-    if (native && !mine) { ensureMine(true); return }
+    if (native && !mine) {
+      if (readMoved) save(true)
+      ensureMine(true)
+      return
+    }
     if (!ensureMine()) return
     if (native && readMoved) save(true)
     if (!playing) {

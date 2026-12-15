@@ -81,8 +81,13 @@ export class NativeBackend implements Backend {
   paused(id: string) {
     return !this.waiting && this.state === 'paused' && this.confirmed?.bookId === id && this.confirmed.state === 'paused'
   }
-  readPos(bookId: string, pos: Pos) {
+  readPos(bookId: string, pos: Pos, sameMedia: boolean) {
     if (!this.paused(bookId)) return false
+    if (!sameMedia) {
+      // 文字仍屬於同一本書，但新版的字幕和秒數不能套用到舊音檔。
+      const { sec, cue, ...text } = pos
+      pos = text
+    }
     this.send({ cmd: 'readPos', bookId, pos, gen: this.confirmed!.gen })
     return true
   }
@@ -128,6 +133,8 @@ export class NativeBackend implements Backend {
       if (this.waiting) return
     } else if (this.waiting ? s.req !== this.req : s.req != null) return
 
+    // 拒絕載入時，回覆描述仍在播放的媒體，不能對它執行目標書的指令。
+    if (this.waiting && s.state !== 'error' && s.error != null) this.queue = []
     const newGeneration = s.gen !== this.confirmed?.gen || !!this.waiting
     this.pendingBooks.clear()
     this.waiting = undefined

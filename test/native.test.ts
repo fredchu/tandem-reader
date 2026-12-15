@@ -82,10 +82,10 @@ test('R2、R3：本地暫停不算，確認後才可送文字位置，不補舊�
   const pos = { ch: 1, off: 3, at: 100 }
   p.update({ ...paused, state: 'playing' })
   p.pause()
-  assert.ok(!p.readPos('book', pos))
+  assert.ok(!p.readPos('book', pos, true))
   p.update(paused)
-  assert.ok(!p.readPos('other', pos))
-  assert.ok(p.readPos('book', pos))
+  assert.ok(!p.readPos('other', pos, true))
+  assert.ok(p.readPos('book', pos, true))
   assert.deepEqual(messages.at(-1), { cmd: 'readPos', bookId: 'book', gen: 3, pos })
 })
 
@@ -136,4 +136,39 @@ test('P1：md 配對書即使有章節表也送 null，epub 保留原表', () =>
     player.load(loadFor({ kind, title: '書', author: '作者', cover: null }, audio, 'book', 0, true))
     assert.deepEqual(messages.at(-1).cueMap, kind === 'md' ? null : audio.cueMap)
   }
+})
+
+test('Q-app-4：拒絕 load 保留原書與時間，丟掉目標書指令並交還寫入權', () => {
+  const { player: p, messages } = setup()
+  const errors: string[] = []
+  p.onEvent = message => errors.push(message)
+  p.update(paused)
+  p.load({ ...load, bookId: 'next' })
+  p.seek(42)
+  p.play()
+  p.update({ ...paused, req: 0, error: '過期' })
+  assert.ok(p.owns('next'))
+  p.update({ ...paused, req: 1, error: '網址不合格' })
+  assert.deepEqual(messages.map(m => m.cmd), ['ready', 'load'])
+  assert.deepEqual(errors, ['網址不合格'])
+  assert.ok(!p.owns('next') && p.owns('book') && p.paused('book'))
+  assert.equal(p.time, paused.t)
+  p.play()
+  assert.deepEqual(messages.at(-1), { cmd: 'play', gen: paused.gen })
+})
+
+test('Q-app-5：同書不同版本暫停時只送文字位置，不改原始位置，播放中不送', () => {
+  const { player: p, messages } = setup()
+  const pos = { ch: 2, off: 8, ctx: '段落', frac: 0.2, at: 10, sec: 12, cue: 4 }
+  p.update(paused)
+  const same = matches(paused, 'book', { id: 'voice', url: '/api/audio/voice?v=2' })
+  assert.ok(p.readPos('book', pos, same))
+  assert.deepEqual(messages.at(-1), { cmd: 'readPos', bookId: 'book', gen: 3,
+    pos: { ch: 2, off: 8, ctx: '段落', frac: 0.2, at: 10 } })
+  assert.ok(p.readPos('book', pos, true))
+  assert.equal(messages.at(-1).pos.sec, 12)
+  assert.equal(messages.at(-1).pos.cue, 4)
+  p.update({ ...paused, state: 'playing' })
+  assert.ok(!p.readPos('book', pos, same))
+  assert.equal(messages.length, 3)
 })

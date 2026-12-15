@@ -75,6 +75,17 @@ async function run(dir, native, paired = false) {
       assert.equal(positions[0].pos.sec, undefined)
       await page.waitForTimeout(300)
       assert.ok(await page.getByText('安靜閱讀', { exact: true }).isVisible())
+      // 同一本書的原生播放器暫停在另一版本，跳回有聲章也只能送文字位置。
+      await page.evaluate(() => {
+        const { req, ...m } = window.messages.find(m => m.cmd === 'load')
+        window.__tandemAudio.update({ ...m, audioUrl: '/api/audio/voice?v=old', gen: 2,
+          ackSeq: 0, t: 2, dur: 10, state: 'paused' })
+      })
+      await page.getByRole('button', { name: /開頭/ }).first().click()
+      await page.waitForFunction(() => window.messages.some(m => m.cmd === 'readPos' && m.gen === 2))
+      const cross = await page.evaluate(() => window.messages.find(m => m.cmd === 'readPos' && m.gen === 2))
+      assert.equal(cross.pos.ch, 0)
+      assert.ok(!('cue' in cross.pos) && !('sec' in cross.pos))
     }
     assert.deepEqual(writes, [])
   } else {
