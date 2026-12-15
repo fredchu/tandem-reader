@@ -2,7 +2,7 @@
 // 只讀不寫：不准用 itemDetail（它會帶私人欄位，還會在讀取時配書庫編號）
 import { parseHtmlTree, type Node } from './marks.ts'
 import { indexTree, indexWords } from '../shared/mark-index.ts'
-import { s2t, type guestArticle } from './share-page.ts'
+import { GREETING, NEWSLETTER, s2t, type guestArticle } from './share-page.ts'
 
 export const GUEST_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
@@ -309,8 +309,6 @@ export function previewChapter(chapters: { chars: number }[]): number | null {
 }
 
 const BLOCK = new Set(['p', 'li', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'div', 'td', 'th', 'pre', 'dd', 'dt', 'figcaption', 'section', 'article', 'tr', 'ul', 'ol', 'table'])
-const NEWSLETTER = /(在|於|用)?瀏覽器(中|裡)?(開啟|打開|查看|閱讀|觀看)|浏览器|view\s*(it\s*)?in\s*(your\s*)?browser|退訂|退订|取消訂閱|取消订阅|unsubscribe|manage\s+(your\s+)?(subscription|preferences|email)/i
-const GREETING = /^(?:(?:dear|hi|hello)\s+|[親亲][愛爱]的\s*)\S.*[,，:：]$/iu
 const LINKY = /https?:\/\/|www\.|[\w.+-]+@[\w-]+(\.[\w-]+)+/i
 const squash = (s: string) => s.replace(/\s/g, '')
 

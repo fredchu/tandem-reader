@@ -11,7 +11,7 @@ import Database from 'better-sqlite3'
 import { Converter } from 'opencc-js'
 import { htmlMarkIndex } from '../server/marks.ts'
 import { indexWords } from '../shared/mark-index.ts'
-import { guestArticle } from '../server/share-page.ts'
+import { guestArticle, sharePage } from '../server/share-page.ts'
 import { GUEST_CSP, ROBOTS, describe, firstImage, guestItem, guestMarks as marksOf, guestPage, mdChapter } from '../server/guest.ts'
 
 // 文章只有一章：第 0 章
@@ -544,4 +544,36 @@ test('preview description keeps the first sentence after a greeting and br in on
   assert.equal(describe(html, options), body)
   assert.equal(describe(`<p>前言。</p>${html}`, options), `前言。 Dear Alex Doe,${body}`)
   assert.equal(describe(`<p>Hi Alex<br>${body}</p>`, options), `Hi Alex${body}`)
+})
+
+test('guest md drops the opening newsletter greeting; marks after it keep 0 offset', () => {
+  const body = '2026 年 8 月中旬，華爾街日報報導了這件事。'
+  const cases = [
+    `<p><strong>Dear Alex Doe,</strong><br>${body}</p><p>後面這段要劃線。</p>`,
+    `<h1>週報</h1><p>在瀏覽器開啟</p><p>親愛的 Alex Doe：</p><p>${body}</p><p>後面這段要劃線。</p>`,
+    `<p>Hi Alex:</p><p>${body}</p><p>後面這段要劃線。</p>`,
+  ]
+  for (const html of cases) {
+    const name = html.includes('Doe') ? 'Alex Doe' : 'Alex'
+    const a = guestArticle(html, { code, domains: [], convert: null })
+    assert.ok(!a.html.includes('Alex'), a.html)
+    assert.ok(a.html.includes('2026 年 8 月中旬'), a.html)
+    const marks = guestMarks([
+      stored({ ...pos(html, '8 月中旬'), quote: '8 月中旬' }),
+      stored({ ...pos(html, '後面這段要劃線'), quote: '後面這段要劃線', note: '備註' }),
+      stored({ ...pos(html, name), quote: name }),
+    ], a, { marks: true, notes: true, convert: null })
+    assert.deepEqual(marks.map((m) => m.quote), ['8 月中旬', '後面這段要劃線'], '落在稱呼上的劃線不送')
+    for (const m of marks) assert.equal(client(a.html, false).slice(m.start, m.end), indexWords(m.quote), html)
+  }
+  // 不算稱呼的照留
+  for (const html of ['<p>範例。</p><p>Dear Alex Doe,</p>', '<p>History of reading:</p>', `<p>Dear ${'A'.repeat(35)},</p>`, '<p>Hello World。</p>']) {
+    const a = guestArticle(html, { code, domains: [], convert: null })
+    assert.equal(htmlMarkIndex(a.html).T, htmlMarkIndex(html).T, html)
+  }
+})
+
+test('logged-in share page keeps the greeting (only the guest copy drops it)', () => {
+  const html = sharePage({ code, title: '週報', author: null, html: '<p><strong>Dear Alex Doe,</strong><br>本週重點。</p>', marks: null, notes: false, s2t: false })
+  assert.ok(html.includes('Dear Alex Doe,'), html)
 })
