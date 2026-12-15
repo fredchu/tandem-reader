@@ -57,8 +57,9 @@ export function loadConfig(): Config {
     defaultUser: y.defaultUser ?? 'me',
     sources,
     images: y.images ?? null,
-    publicBase: y.publicBase?.trim().replace(/\/+$/, '') || null,
-    shareStripDomains: Array.isArray(y.shareStripDomains) ? y.shareStripDomains.map(String) : [],
+    // 設成數字之類的不是字串：當成沒設，不讓伺服器開不起來
+    publicBase: typeof y.publicBase === 'string' ? y.publicBase.trim().replace(/\/+$/, '') || null : null,
+    shareStripDomains: Array.isArray(y.shareStripDomains) ? y.shareStripDomains.filter((d): d is string => typeof d === 'string').map((d) => d.trim()).filter(Boolean) : [],
     backupDir: process.env.TANDEM_BACKUP ?? y.backupDir ?? null,
     scanHour: Number(y.scanHour ?? 3),
     // 書的評分：Hardcover 帳號設定頁產生的通行碼；沒設就不查

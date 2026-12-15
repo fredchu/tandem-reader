@@ -1,9 +1,10 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDbs } from '../server/db.ts'
+import { loadConfig } from '../server/config.ts'
 import { deleteShare, latestItem, listShares, putShare, shareByCode, ShareError, shareFor } from '../server/share.ts'
 
 const options = { marks: true, notes: false, s2t: false }
@@ -59,4 +60,34 @@ test('follows successors without duplicating shares and retains missing articles
   assert.equal(shareFor(db, 'me', 'missing'), null)
   db.user.exec("insert into successors values ('md2','md1')")
   assert.equal(latestItem(db, 'md1'), null)
+})
+
+test('shareByCode rejects malformed codes even when they are stored', t => {
+  const db = setup(t)
+  const bad = ['short', 'a/' + 'b'.repeat(20), 'A'.repeat(21) + '.', 'A'.repeat(23), 'A'.repeat(22) + '\n']
+  const insert = db.user.prepare('insert into shares(code, user, item, marks, notes, s2t, created) values (?, ?, ?, 1, 1, 0, 1)')
+  for (const code of bad) insert.run(code, 'me', 'md1')
+  for (const code of bad) assert.equal(shareByCode(db, code), null, JSON.stringify(code))
+})
+
+test('loadConfig ignores non-string publicBase and share domains', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'share-config-'))
+  const env = { data: process.env.TANDEM_DATA, config: process.env.TANDEM_CONFIG }
+  t.after(() => {
+    for (const [k, v] of [['TANDEM_DATA', env.data], ['TANDEM_CONFIG', env.config]] as const) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    rmSync(dir, { recursive: true })
+  })
+  process.env.TANDEM_DATA = dir
+  process.env.TANDEM_CONFIG = join(dir, 'tandem.yaml')
+  writeFileSync(process.env.TANDEM_CONFIG, 'publicBase: 123\nshareStripDomains: [5, " news.example.com ", "", null]\n')
+  const bad = loadConfig()
+  assert.equal(bad.publicBase, null)
+  assert.deepEqual(bad.shareStripDomains, ['news.example.com'])
+  writeFileSync(process.env.TANDEM_CONFIG, 'publicBase: " https://read.example.com// "\nshareStripDomains: news.example.com\n')
+  const good = loadConfig()
+  assert.equal(good.publicBase, 'https://read.example.com')
+  assert.deepEqual(good.shareStripDomains, [])
 })

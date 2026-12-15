@@ -76,7 +76,7 @@ function library(t: TestContext, type: 'epub' | 'md' = 'epub') {
     dataDir: root, port: 8890, host: '127.0.0.1', password: null, cfPort: null,
     accessTeam: null, accessAud: null, users: null,
     pairEditors: null, defaultUser: 'test', sources: [source],
-    images: null, backupDir: null, scanHour: 3, hardcoverToken: null, sourceCovers: {},
+    images: null, publicBase: null, shareStripDomains: [], backupDir: null, scanHour: 3, hardcoverToken: null, sourceCovers: {},
   }
   const file = join(books, `book.${type}`)
   t.after(async () => {
