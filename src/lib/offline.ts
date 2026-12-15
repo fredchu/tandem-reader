@@ -44,7 +44,7 @@ export const clearing = (id: string) => removing.has(id) || inventory.removed.in
 export const changed = (id: string, url?: string) => {
   const saved = records()[id]
   const entry = inventory.list.find(e => e.bookId === id)
-  return !!native && !!saved?.requiresAudio &&
+  return !!native && !!saved &&
     (saved.audioUrl !== url || (!!entry && entry.audioUrl !== saved.audioUrl))
 }
 
@@ -52,8 +52,7 @@ export function savedList() {
   const list = records()
   if (native) for (const [id, s] of Object.entries(list)) {
     const audio = inventory.list.find(e => e.bookId === id && e.audioUrl === s.audioUrl && e.state === 'done')
-    const stale = openedVersions.has(id) && openedVersions.get(id) !== s.audioUrl
-    if (clearing(id) || !s.textDone || (s.requiresAudio && (!audio || stale))) delete list[id]
+    if (clearing(id) || !s.textDone || (s.requiresAudio && !audio)) delete list[id]
     else if (audio) {
       s.bytes += audio.bytes
       s.audio = true
@@ -61,12 +60,21 @@ export function savedList() {
   }
   return list
 }
-export const isSaved = (id: string) => !!savedList()[id]
+// 清單列出可離線開啟的快照；閱讀頁另外判斷目前這一版是否已存。
+export function isSaved(id: string) {
+  const saved = savedList()[id]
+  return !!saved && (!native || !openedVersions.has(id) || openedVersions.get(id) === saved.audioUrl)
+}
 
 export async function receiveSaved(value: Inventory) {
   if (!native || !value.ready) return
   inventory = value
-  for (const id of removing) if (!value.removed.includes(id) && !value.list.some(e => e.bookId === id) && !records()[id]) removing.delete(id)
+  for (const id of removing) {
+    if (value.removed.includes(id) || value.list.some(e => e.bookId === id)) continue
+    // 下載失敗、原生索引沒有這本，可能只收到空清單，沒有 removed 通知。
+    if (records()[id]) await clearItem(id)
+    removing.delete(id)
+  }
   dispatchEvent(new Event('tandem:offline'))
   for (const id of value.removed) {
     if (cleaning.has(id)) continue
@@ -282,12 +290,13 @@ export function cancelSave(id: string) {
 
 export async function removeItem(id: string) {
   if (native && records()[id]?.requiresAudio) {
-    if (!clearing(id)) {
+    if (clearing(id)) return
+    if (!inventory.ready || inventory.list.some(e => e.bookId === id)) {
       removing.add(id)
       native.send({ cmd: 'remove', bookId: id })
       dispatchEvent(new Event('tandem:offline'))
+      return
     }
-    return
   }
   await clearItem(id)
 }

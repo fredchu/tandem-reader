@@ -314,6 +314,7 @@
 
   async function openAt(n: number, pos: Pos | null) {
     if (!book) return
+    if (native) pending = -1
     loading = true
     curSub = -1
     anchor = -1 // 換章了，舊章的位置不能拿來對
@@ -443,7 +444,7 @@
     } else if (item?.audio) {
       // 沒在播：讀到哪，聲音就記到哪，下次按播放從這裡唸
       const r = cue >= 0 ? book!.cueRange(cue) : null
-      const i = native && pending >= 0 ? pending : r && book!.inView(r) ? cue : book!.topCue()
+      const i = native && pending >= 0 && book!.hasCue(pending) ? pending : r && book!.inView(r) ? cue : book!.topCue()
       if (i >= 0) {
         p.cue = i
         p.sec = mine && i === cue ? player.time : book!.cues[i].start
@@ -458,15 +459,15 @@
   let lastGood: Pos | null = null
   const measurable = () => !!host?.isConnected && host.clientWidth > 0 && host.clientHeight > 0
   function rememberPos() {
-    if (book && item && measurable()) lastGood = currentPos()
+    if (book && item && !loading && book.ch >= 0 && measurable()) lastGood = currentPos()
   }
   function save(push: boolean) {
-    if (!book || !item) return
-    if (native?.readyReceived && nativeOwns(id) && !readMoved) { moved = false; return }
+    if (!book || !item || loading || book.ch < 0 || (native && !native.readyReceived)) return
+    if (nativeOwns(id) && !readMoved) { moved = false; return }
     const p = measurable() ? currentPos() : lastGood
     if (!p) return
     lastGood = p
-    if (native?.readyReceived && nativeOwns(id)) {
+    if (native && nativeOwns(id)) {
       if (readMoved && native.readPos(id, p, mine)) readMoved = false
       moved = false
       return
@@ -539,13 +540,14 @@
         userScrolledAt = 0
       }
       if (!playing) { following = false; return }
+      pending = -1
       if (!book || !book.cues.length || loading) return
       if (!following) userScrollUntil = 0
       void follow(cueOf(now.time), !following)
       following = true
       return
     }
-    if (!mine || !book) return
+    if (!mine || !book || loading || book.ch < 0 || !book.cues.length) return
     if (playing) moved = true
     const i = cueOf(now.time)
     if (i !== cue) follow(i)
@@ -575,6 +577,7 @@
     return true
   }
   function toggle() {
+    if (native) pending = -1
     if (native && !mine) {
       if (readMoved) save(true)
       ensureMine(true)
@@ -637,6 +640,7 @@
   async function jumpToAnchor(n: number, id: string) {
     if (!book) return
     rememberJump()
+    if (native) pending = -1
     markRead()
     if (n !== ch) await openAt(n, null)
     const el = id ? root.querySelector(`[id="${CSS.escape(id)}"]`) : null
@@ -932,6 +936,7 @@
   // ---------- 前景／背景 ----------
   async function onVis() {
     if (document.visibilityState === 'hidden') {
+      if (!book || loading || book.ch < 0) return
       if (nativeOwns(id)) { if (readMoved || moved) save(false); return }
       if (book && item && moved) {
         const p = currentPos()

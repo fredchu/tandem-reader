@@ -79,8 +79,14 @@ export function pickPos(id: string, server: Pos | null) {
     p && (!best || p.at > best.at) ? p : best, localPos(id))
 }
 
+// 收到 ready 前不知道誰負責這本書，每本只暫存最新一筆。
+const beforeReady = new Map<string, Pos>()
+
 export function savePos(id: string, pos: Pos, push: boolean) {
-  if (native && !native.readyReceived) return adoptPos(id, pos)
+  if (native && !native.readyReceived) {
+    if (pos.at > (beforeReady.get(id)?.at ?? -1)) beforeReady.set(id, pos)
+    return
+  }
   if (nativeOwns(id)) return
   localStorage.setItem(LOCAL + id, JSON.stringify(pos))
   const pend = pending()
@@ -99,7 +105,12 @@ function pending(): Record<string, Pos> {
 
 let flushing = false
 export async function flush() {
-  if (flushing) return
+  if (flushing || (native && !native.readyReceived)) return
+  // session 的 ready.then(flush) 會在這裡依照已確認的寫入權逐本處理。
+  for (const [id, pos] of beforeReady) {
+    if (!nativeOwns(id) && pos.at > (pickPos(id, null)?.at ?? -1)) savePos(id, pos, false)
+  }
+  beforeReady.clear()
   flushing = true
   try {
     const pend = pending()

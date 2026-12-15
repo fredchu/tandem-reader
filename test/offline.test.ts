@@ -114,6 +114,7 @@ test('V5、V6、V8：新版不覆蓋離線快照，確認刪除後才清快取�
   audio.url = '/api/audio/voice?v=2'
   assert.equal((await api.openNativeItem('book')).item.audio?.url, audio.url)
   assert.ok(api.changed('book', audio.url))
+  assert.equal(api.savedList().book?.audioUrl, '/api/audio/voice?v=1')
   assert.ok(!api.isSaved('book'))
   await assert.rejects(api.saveItem('book', () => {}), /有新版/)
   context.fetch = async () => { throw new TypeError() }
@@ -129,4 +130,39 @@ test('V5、V6、V8：新版不覆蓋離線快照，確認刪除後才清快取�
   await assert.rejects(api.saveItem('book', () => {}), /正在清除/)
   await api.receiveSaved({ ready: true, list: [], removed: [] })
   assert.ok(!api.clearing('book'))
+})
+
+test('V5：文字快照新增配對要提示換版，不能當作已存音檔', async () => {
+  const { api, context } = setup()
+  const book = { id: 'book', title: '書', settings: {} }
+  context.fetch = async () => Response.json({ ...book, audio: null })
+  await api.saveItem('book', () => {})
+  assert.ok(api.isSaved('book'))
+  const audio = { id: 'voice', url: '/api/audio/voice?v=1', vtt: '/api/vtt/voice', cover: null }
+  context.fetch = async () => Response.json({ ...book, audio })
+  await api.openNativeItem('book')
+  assert.ok(api.changed('book', audio.url))
+  assert.ok(!api.isSaved('book'))
+  assert.ok(api.savedList().book)
+  await assert.rejects(api.saveItem('book', () => {}), /有新版/)
+})
+
+for (const known of [true, false]) test('V8：原生沒有下載紀錄也能移除並重存，事先就緒=' + known, async () => {
+  const { api, context, messages, files } = setup()
+  const audio = { id: 'voice', url: '/api/audio/voice?v=1', vtt: '/api/vtt/voice', cover: null }
+  context.fetch = async () => Response.json({ id: 'book', title: '書', settings: {}, audio })
+  await api.saveItem('book', () => {})
+  await api.receiveSaved({ ready: known, list: [], removed: [] })
+  audio.url = '/api/audio/voice?v=2'
+  await api.openNativeItem('book')
+  await api.removeItem('book')
+  if (!known) {
+    assert.ok(api.clearing('book'))
+    await api.receiveSaved({ ready: true, list: [], removed: [] })
+  }
+  assert.ok(!api.clearing('book'))
+  assert.ok(!files.has('/api/item/book?saved=1'))
+  assert.ok(!messages.some(m => m.cmd === 'ackRemoved'))
+  await api.saveItem('book', () => {})
+  assert.equal(messages.at(-1).audioUrl, audio.url)
 })
