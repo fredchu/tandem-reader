@@ -15,7 +15,7 @@ import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
 import { readMd, renderMd, imgFile, imageMap } from './md.ts'
 import { parseVtt } from '../shared/text.ts'
 import { deleteShare, latestItem, listShares, putShare, shareByCode, ShareError, shareFor, type Share } from './share.ts'
-import { notFoundPage, shareImages, sharePage, stripPersonalLinks } from './share-page.ts'
+import { notFoundPage, shareImages, sharePage } from './share-page.ts'
 
 const cfg = loadConfig()
 const db = openDbs(cfg.dataDir)
@@ -608,12 +608,12 @@ function sharedArticle(code: string) {
 app.get('/s/:code', async (c) => {
   const a = sharedArticle(c.req.param('code'))
   if (!a) return shareMissing(c)
-  const html = stripPersonalLinks(renderMd(a.doc.body, cfg.images), cfg.shareStripDomains)
+  const html = renderMd(a.doc.body, cfg.images)
   // 改版後找不到原位的劃線跳過，不標錯位置
   const marks = a.s.marks
     ? (await projectedMarks(db, a.s.user, { item: a.v.id, images: cfg.images, s2t: a.s.s2t })).filter((m) => !m.unresolved).map((m) => ({ start: m.start, end: m.end, note: m.note }))
     : null
-  const page = sharePage({ code: a.s.code, title: a.v.title, author: a.v.author || null, html, marks, notes: a.s.notes, s2t: a.s.s2t })
+  const page = sharePage({ code: a.s.code, title: a.v.title, author: a.v.author || null, html, marks, notes: a.s.notes, s2t: a.s.s2t, stripDomains: cfg.shareStripDomains })
   return c.body(page, 200, { ...SHARE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' })
 })
 app.get('/s/:code/img/:name', (c) => {

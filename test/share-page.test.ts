@@ -111,17 +111,103 @@ test('overlapping marks and attributes survive', () => {
 })
 
 test('strips personal links whatever the quoting or encoding', () => {
-  const html = `<p><a href='https://news.example.com/x'>單引號</a> <a href=https://news.example.com/y>沒引號</a> <a href="https://&#110;ews.example.com/z">數字寫法</a> <a href="//news.example.com/w">省略開頭</a> <a href="https://news.example.com./v">結尾點</a> <a href="https://[bad">壞網址</a> <a href='https://ok.example.com/&#117;nsubscribe'>換字</a> <a href="https://ok.example.com/keep">留著</a></p>`
+  const html = `<p><a href='https://news.example.com/x'>單引號</a> <a href="https://&#110;ews.example.com/z">數字寫法</a> <a href="//news.example.com/w">省略開頭</a> <a href="https://news.example.com./v">結尾點</a> <a href="https://[bad">壞網址</a> <a href='https://ok.example.com/&#117;nsubscribe'>換字</a> <a href="https://ok.example.com/keep">留著</a></p>`
   const out = stripPersonalLinks(html, ['news.example.com'])
   assert.equal(out.match(/<a /g)?.length, 1, out)
   assert.ok(out.includes('href="https://ok.example.com/keep"'))
-  for (const t of ['單引號', '沒引號', '數字寫法', '省略開頭', '換字', '結尾點', '壞網址']) assert.ok(out.includes(t))
+  for (const t of ['單引號', '數字寫法', '省略開頭', '換字', '結尾點', '壞網址']) assert.ok(out.includes(t))
+  // 沒引號的屬性解析不了：整篇只剩純文字，連結一個都不留
+  const bare = stripPersonalLinks('<p><a href=https://news.example.com/y>沒引號</a> <a href="https://ok.example.com/">留</a></p>', ['news.example.com'])
+  assert.ok(!bare.includes('<a ') && !bare.includes('news.example.com') && bare.includes('沒引號'), bare)
 })
 
 test('only real image files count as article images, whatever the quoting', () => {
-  const html = `<p><img src="/api/img/map.json"><img src='/api/img/a.png'><img src=/api/img/b.webp><img src="/api/img/c.PNG"></p>`
+  const html = `<p><img src="/api/img/map.json"><img src='/api/img/a.png'><img src='/api/img/b.webp'><img src="/api/img/c.PNG"></p>`
   assert.deepEqual(shareImages(html), new Set(['a.png', 'b.webp', 'c.PNG']))
+  // 沒引號解析不了：一張圖都不給
+  assert.deepEqual(shareImages('<p><img src=/api/img/a.png></p>'), new Set())
   const out = page(html)
   assert.ok(!out.includes('/api/'), out)
   assert.ok(out.includes(`src="/s/${code}/img/a.png"`) && out.includes(`src="/s/${code}/img/b.webp"`))
+})
+
+test('attribute values cannot smuggle a fake src or href', () => {
+  const html = `<p><img alt="x src=/api/img/a.png" src="https://cdn.example.com/t.png" onerror="alert(1)"><a title=" href=https://ok.example.com/" href="https://news.example.com/p">藏網址</a></p>`
+  const out = page(html, { stripDomains: ['news.example.com'] })
+  const body = article(out)
+  assert.ok(!body.includes('onerror'), body)
+  assert.ok(!body.includes('news.example.com'), body)
+  assert.ok(body.includes('藏網址'))
+  assert.ok(!body.includes(`/s/${code}/img/a.png`), body)
+  assert.ok(body.includes('查看原圖'))
+  assert.deepEqual(shareImages(html), new Set())
+  assert.ok(!stripPersonalLinks(html, ['news.example.com']).includes('news.example.com'))
+})
+
+test('unparseable article falls back to plain text only', () => {
+  const html = '<p>第一段<a href="https://news.example.com/x">連結</a></p><div><span/>第二段<img src="/api/img/a.png"></div>'
+  const out = article(page(html, { stripDomains: ['news.example.com'], marks: [{ start: 0, end: 2, note: '祕密備註' }], notes: true }))
+  assert.ok(out.includes('第一段') && out.includes('第二段'))
+  assert.ok(!/<(a|img|mark|span)\b/.test(out), out)
+  assert.ok(!out.includes('祕密備註'))
+  assert.deepEqual(shareImages(html), new Set())
+})
+
+test('only http and https links survive, whatever the encoding', () => {
+  const html = `<p><a href="&#106;avascript:alert(1)">甲</a><a href="java&#x09;script:alert(1)">乙</a><a href="data:text/html,x">丙</a><a href="mailto:a@ok.example.com">丁</a><a href="#sec">戊</a><a href="https://ok.example.com/">己</a></p>`
+  const body = article(page(html))
+  assert.equal(body.match(/<a /g)?.length, 1, body)
+  assert.ok(!/javascript|data:|mailto/i.test(body), body)
+  assert.ok(body.includes('甲乙丙丁戊'))
+})
+
+test('dangerous tags and attributes are dropped even if they reach sharePage', () => {
+  const html = `<p onclick="x()" style="color:red">文<script>alert(1)</script><style>body{display:none}</style><iframe src="https://ok.example.com"></iframe><img src="/api/img/a.png" onerror="x()" srcset="https://ok.example.com/b.png 2x"></p>`
+  const body = article(page(html))
+  assert.ok(!/onclick|onerror|<script|<style|<iframe|srcset/i.test(body), body)
+  assert.ok(body.includes(`src="/s/${code}/img/a.png"`))
+})
+
+test('fallback sends no tags at all', () => {
+  for (const html of ['<span/><style>body{display:none}</style><p>hi</p>', '<span/></article><div id="spoof">fake</div>']) {
+    const body = article(page(html))
+    assert.ok(!/<(?!\/?p>)/.test(body), body)
+    assert.ok(!body.includes('display:none'))
+  }
+  const simp = article(page('<span/><p>简体内存</p>', { s2t: true }))
+  assert.ok(simp.includes('記憶體') && !simp.includes('内存'), simp)
+})
+
+test('personal link words in simplified Chinese and view-in-browser variants', () => {
+  for (const [label, html] of [
+    ['簡體', '<a href="https://x.example.com/optout?id=42">取消订阅</a>'],
+    ['簡體退订', '<a href="https://x.example.com/o">点此退订</a>'],
+    ['換行', '<a href="https://x.example.com/v">View in\nbrowser</a>'],
+    ['nbsp', '<a href="https://x.example.com/v">View&nbsp;in&nbsp;browser</a>'],
+    ['網址連字號', '<a href="https://x.example.com/view-in-browser">看</a>'],
+    ['底線', '<a href="https://x.example.com/view_in_browser">看</a>'],
+  ]) {
+    assert.ok(!stripPersonalLinks(`<p>${html}</p>`, []).includes('<a '), label)
+    assert.ok(!article(page(`<p>${html}</p>`, { s2t: true })).includes('<a '), label)
+  }
+})
+
+test('recipient domain anywhere in the address removes the link', () => {
+  const html = `<p><a href="https://click.tracker.example.org/r?email=fred@news.example.com">追蹤</a><a href="https://click.tracker.example.org/r?e=fred%40NEWS.example.com">大寫</a><a title="a>b" href="https://news.example.com/x">尖括號</a><a href="https://ok.example.com/p">留著</a></p>`
+  const body = article(page(html, { stripDomains: ['news.example.com'] }))
+  assert.equal(body.match(/<a /g)?.length, 1, body)
+  assert.ok(!/news\.example\.com/i.test(body), body)
+  assert.ok(body.includes('href="https://ok.example.com/p"'))
+  assert.ok(body.includes('追蹤') && body.includes('尖括號'))
+})
+
+test('image inside a link does not nest links; marks skip ui text', () => {
+  const html = '<p><a href="https://ok.example.com/post"><img src="https://cdn.example.com/p.png"></a>前文<span data-ui="">介面</span>後文</p>'
+  const body = article(page(html, { marks: [{ start: 0, end: 4, note: null }] }))
+  assert.ok(!/<a [^>]*>[^<]*<a /.test(body), body)
+  assert.ok(body.includes('〔圖片〕'))
+  assert.ok(body.includes('<span data-ui="">介面</span>'), body)
+  const nested = article(page('<p><a href="https://ok.example.com/a">外<a href="https://ok.example.com/b">內</a></a></p>'))
+  assert.equal(nested.match(/<a /g)?.length, 1, nested)
+  assert.ok(nested.includes('外內'))
 })
