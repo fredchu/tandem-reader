@@ -19,6 +19,8 @@ export type Config = {
   defaultUser: string
   sources: Source[]
   images: string | null
+  publicBase: string | null
+  shareStripDomains: string[]
   backupDir: string | null
   scanHour: number
   hardcoverToken: string | null
@@ -55,6 +57,8 @@ export function loadConfig(): Config {
     defaultUser: y.defaultUser ?? 'me',
     sources,
     images: y.images ?? null,
+    publicBase: y.publicBase?.trim().replace(/\/+$/, '') || null,
+    shareStripDomains: Array.isArray(y.shareStripDomains) ? y.shareStripDomains.map(String) : [],
     backupDir: process.env.TANDEM_BACKUP ?? y.backupDir ?? null,
     scanHour: Number(y.scanHour ?? 3),
     // 書的評分：Hardcover 帳號設定頁產生的通行碼；沒設就不查

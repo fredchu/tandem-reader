@@ -51,6 +51,11 @@ export function openDbs(dir: string) {
       quote text, note text, color text, created integer, updated integer, deleted integer default 0
     );
     create index if not exists marks_item on marks(user, item);
+    create table if not exists shares (
+      code text primary key, user text not null, item text not null,
+      marks integer not null, notes integer not null, s2t integer not null, created integer not null
+    );
+    create index if not exists shares_user on shares(user);
     create table if not exists settings (
       user text not null, id text not null, json text not null, primary key (user, id)
     );
