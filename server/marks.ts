@@ -11,9 +11,10 @@ const voidTags = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'l
 const parser = new XMLParser({ preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '', transformAttributeName: (name: string) => name.toLowerCase(), trimValues: false, parseTagValue: false, htmlEntities: true, allowBooleanAttributes: true, unpairedTags: voidTags })
 const s2t = Converter({ from: 'cn', to: 'twp' })
 const entitySupport = new Map<string, boolean>()
-type Node = { tag: string; attrs: Record<string, string>; children: Node[]; text: string }
+export type Node = { tag: string; attrs: Record<string, string>; children: Node[]; text: string }
 
-export function htmlMarkIndex(html: string, convert?: (s: string) => string) {
+// 清理 → 驗證 → 解析成樹：畫線索引與分享頁共用，兩邊才會數到同一份文字
+export function parseHtmlTree(html: string): Node {
   html = html.replace(/<!--[\s\S]*?-->/g, '').replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
   // sanitizeDoc 保留 HTML 的歧義寫法；XML 與瀏覽器可能算出不同文字時不猜位置。
   if (/<!\[CDATA\[/i.test(html) || /<\s*(?!area\b|base\b|br\b|col\b|embed\b|hr\b|img\b|input\b|link\b|meta\b|param\b|source\b|track\b|wbr\b)[a-z][^>]*\/\s*>/i.test(html)) throw new Error('ambiguous HTML')
@@ -29,7 +30,11 @@ export function htmlMarkIndex(html: string, convert?: (s: string) => string) {
     if (tag.startsWith('?') || tag.startsWith('!')) return []
     return [{ tag: tag.toLowerCase(), attrs: p[':@'] ?? {}, children: Array.isArray(p[tag]) ? nodes(p[tag]) : [], text: tag === '#text' ? String(p[tag]) : '' }]
   })
-  const root: Node = { tag: '', attrs: {}, children: nodes(parser.parse(wrapped)), text: '' }
+  return { tag: '', attrs: {}, children: nodes(parser.parse(wrapped)), text: '' }
+}
+
+export function htmlMarkIndex(html: string, convert?: (s: string) => string) {
+  const root = parseHtmlTree(html)
   return indexTree(root, { children: (n) => n.children, tag: (n) => n.tag, attr: (n, k) => n.attrs[k] ?? null, text: (n) => convert ? convert(n.text) : n.text })
 }
 
