@@ -119,52 +119,78 @@ const decodeEntities = (v: string) => v
   .replace(/&(amp|quot|apos|lt|gt|colon|sol|period|tab|newline);/gi, (_m, n: string) => ({ amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', colon: ':', sol: '/', period: '.', tab: '\t', newline: '\n' } as Record<string, string>)[n.toLowerCase()])
 // 會讓瀏覽器去抓東西、又不在白名單的屬性：整個拿掉
 const FETCH_ATTR = /^(srcset|imagesrcset|background|lowsrc|dynsrc|longdesc|ping|data|codebase|archive|manifest|action|formaction|icon|values|from|to|by)$/i
-const OPEN_TAG = /<[a-z][^\s/>]*(?:"[^"]*"|'[^']*'|[^'">])*>/gi
-// sanitizeDoc 只改雙引號的網址：訪客版再整份過一次，單引號、沒引號、實體編碼、srcset、style 裡的 url 都擋
+const OPEN_TAG = /<([a-z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/iy
+const CLOSE_TAG = /<\/([a-z][^\s/>]*)\s*>/iy
+// 整個拿掉的標籤（不留內容的另外處理）
+const DROP_TAG = /^(link|animate|animatemotion|animatetransform|set|frame|frameset|meta|base)$/i
+// 瀏覽器當純文字讀的標籤：改成 span，兩邊才會切出同樣的標籤（字照留，劃線位置不變）
+const RAW_TAG = /^(title|textarea|xmp|noembed|noframes|noscript|plaintext|iframe)$/i
+// 從頭往後一段一段讀，只輸出認得的標籤和文字：註解只在文字裡認、不成標籤的 < 一律變 &lt;，
+// 瀏覽器讀到的標籤就是這裡檢查過的那些。sanitizeDoc 只改雙引號的網址，這裡再擋單引號、沒引號、實體編碼、srcset、style 裡的 url
 export function guestBookHtml(html: string, code: string) {
   const mine = `/s/${code}/`
   // 只認安全字元：沒有 &（實體）、引號、空白、..
   const inShare = (v: string) => v.startsWith(mine) && /^[A-Za-z0-9/_.%~-]+(\?[A-Za-z0-9=._-]*)?$/.test(v) && !/\.\.|%2e|%5c/i.test(v)
   const attr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const out = html
-    // 註解、宣告、處理指令先拿掉：瀏覽器在註解裡看到的結尾跟這裡的比對不同，會藏出真的標籤（註解裡的字本來就不算劃線位置）
-    .replace(/<!--[\s\S]*?(-->|$)/g, '')
-    .replace(/<[!?][^>]*>/g, '')
-    .replace(/<style[\s\S]*?<\/style\s*>/gi, '')
-    .replace(/<\/?(link|animate|animatemotion|animatetransform|set|frame|frameset)\b[^>]*>/gi, '')
-    // 瀏覽器當純文字讀的標籤改成 span：兩邊才會切出同樣的標籤（字照留，劃線位置不變）
-    .replace(/<(\/?)(title|textarea|xmp|noembed|noframes|noscript|plaintext|iframe)\b/gi, '<$1span')
-  return out.replace(OPEN_TAG, (tag) => {
-    const m = tag.match(/^<([a-z][^\s/>]*)([\s\S]*?)(\/?)>$/i)
-    if (!m) return tag
+  let out = ''
+  let i = 0
+  while (i < html.length) {
+    const lt = html.indexOf('<', i)
+    if (lt < 0) { out += html.slice(i); break }
+    out += html.slice(i, lt)
+    i = lt
+    if (html.startsWith('<!--', i)) { const e = html.indexOf('-->', i + 4); i = e < 0 ? html.length : e + 3; continue }
+    if (html[i + 1] === '!' || html[i + 1] === '?') { const e = html.indexOf('>', i); i = e < 0 ? html.length : e + 1; continue }
+    CLOSE_TAG.lastIndex = i
+    const close = CLOSE_TAG.exec(html)
+    if (close) {
+      const name = close[1].toLowerCase()
+      i = CLOSE_TAG.lastIndex
+      if (!DROP_TAG.test(name)) out += `</${RAW_TAG.test(name) ? 'span' : name}>`
+      continue
+    }
+    OPEN_TAG.lastIndex = i
+    const m = OPEN_TAG.exec(html)
+    if (!m) { out += '&lt;'; i++; continue }
+    i = OPEN_TAG.lastIndex
     const name = m[1].toLowerCase()
+    // style、script 的內容瀏覽器不當標籤讀：連內容一起拿掉（樣式另外從 inline 送、已經過 guardCss）
+    if (name === 'style' || name === 'script') {
+      const e = html.toLowerCase().indexOf(`</${name}`, i)
+      i = e < 0 ? html.length : (html.indexOf('>', e) + 1 || html.length)
+      continue
+    }
+    if (DROP_TAG.test(name) || !/^[a-z][a-z0-9:-]*$/.test(name)) continue
+    const body = m[2].replace(/\/\s*$/, '')
+    const self = /\/\s*$/.test(m[2])
     const attrs: string[] = []
     let external = false
-    for (const a of m[2].matchAll(/([^\s"'<>\/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) {
+    for (const a of body.matchAll(/([^\s"'<>\/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) {
       const key = a[1].toLowerCase()
-      const raw = a[2] === undefined ? undefined : a[2].replace(/^["']|["']$/g, '')
-      if (FETCH_ATTR.test(key) || /^on/.test(key)) continue
-      if (raw === undefined) { attrs.push(a[1]); continue }
+      if (!/^[a-z_:][a-z0-9_.:-]*$/.test(key) || FETCH_ATTR.test(key) || /^on/.test(key)) continue
+      if (a[2] === undefined) { attrs.push(key); continue }
+      const raw = a[2].replace(/^["']|["']$/g, '')
       const v = decodeEntities(raw).replace(/[\t\n\r]/g, '').trim()
       // 輸出的是這裡解過再跳脫的值，瀏覽器看到的就是這裡檢查的；解不開的實體會變成字面上的 &
       if (/url\s*\(|image-set|@import|expression/i.test(v) || (key === 'style' && /\\|&/.test(v))) continue
       if (key === 'href' || key === 'xlink:href') {
-        if (v.startsWith('#') && /^#[\p{L}\p{N}_-]*$/u.test(v)) attrs.push(`${a[1]}="${v}"`)
-        else if (inShare(v)) attrs.push(`${a[1]}="${v}"`)
-        else if (name === 'a' && /^(https?:\/\/|mailto:)[^\s"<>]*$/i.test(v)) { attrs.push(`${a[1]}="${attr(v)}"`); external = /^https?:/i.test(v) }
-        else if (name === 'a') attrs.push(`${a[1]}="#"`)
+        if (v.startsWith('#') && /^#[\p{L}\p{N}_-]*$/u.test(v)) attrs.push(`${key}="${v}"`)
+        else if (inShare(v)) attrs.push(`${key}="${v}"`)
+        else if (name === 'a' && /^(https?:\/\/|mailto:)[^\s"<>]*$/i.test(v)) { attrs.push(`${key}="${attr(v)}"`); external = /^https?:/i.test(v) }
+        else if (name === 'a') attrs.push(`${key}="#"`)
         continue
       }
       if (key === 'src' || key === 'poster') {
-        if (inShare(v)) attrs.push(`${a[1]}="${v}"`)
+        if (inShare(v)) attrs.push(`${key}="${v}"`)
         continue
       }
       if (key === 'target' || key === 'rel') continue
-      attrs.push(`${a[1]}="${attr(v)}"`)
+      attrs.push(`${key}="${attr(v)}"`)
     }
     if (external) attrs.push('target="_blank"', 'rel="noreferrer noopener"')
-    return `<${m[1]}${attrs.map((x) => ' ' + x).join('')}${m[3] ? ' /' : ''}>`
-  })
+    out += `<${RAW_TAG.test(name) ? 'span' : name}${attrs.map((x) => ' ' + x).join('')}${self ? ' /' : ''}>`
+  }
+  return out
 }
 
 // CSS：跳脫成英文字母的先還原（\75 rl( 也是 url(），image-set 與 @import 直接作廢，url() 不在這個分享底下的清空

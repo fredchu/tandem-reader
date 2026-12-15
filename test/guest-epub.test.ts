@@ -83,6 +83,20 @@ test('guest book html: comments, raw-text tags and entities cannot hide a real t
   assert.ok(out.includes('title="甲 &amp; 乙 &lt;b&gt;"'), out)
 })
 
+test('guest book html: comment markers inside attributes and stray < cannot smuggle a tag', () => {
+  const html = [
+    `<p title="<!--">一</p><img src=../../api/img/a.png><p title="-->">二</p>`,
+    `<p>三 < 四 <img src='../../api/img/b.png' a='x>五</p>`,
+    `<p data-x="<style>">六</p><img src=../../api/img/c.png><p>七</p>`,
+  ].join('')
+  const out = guestBookHtml(html, code)
+  const tags = (out.match(/<[^>]*>/g) ?? []).map((t) => t.replace(/="[^"]*"/g, '=""'))
+  assert.ok(tags.every((t) => /^<\/?[a-z][a-z0-9-]*(\s[^\s=<>"]+="")*\s?\/?>$/i.test(t)), `每個標籤都是整齊的：${out}`)
+  assert.ok(tags.every((t) => !t.includes('api/')), out)
+  // 文字一個都不少
+  for (const w of ['一', '二', '三', '四', '六', '七']) assert.ok(out.includes(w), w)
+})
+
 test('guest css drops every url that could leave this share', () => {
   const css = [
     `.a{background:url("/s/${code}/file/OPS/a.png")}`,
