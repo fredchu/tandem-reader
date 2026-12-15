@@ -86,6 +86,13 @@ test('V1–V4、V7、V9、W5：最近看過升級手動存，版本化字幕與�
   const entry = { bookId: 'book', audioId: 'voice', audioUrl: audio.url, state: 'failed', frac: 0, bytes: 0 }
   await api.receiveSaved({ ready: true, list: [entry], removed: [] })
   assert.ok(!api.isSaved('book'))
+  assert.equal(api.audioProgress('book', audio.url), null)
+  entry.state = 'downloading'
+  entry.frac = 0.42
+  await api.receiveSaved({ ready: true, list: [entry], removed: [] })
+  assert.equal(api.audioProgress('book', audio.url), 0.42)
+  assert.equal(api.audioProgress('book', '/api/audio/voice?v=2'), null)
+  assert.ok(!api.isSaved('book'))
   entry.state = 'done'
   entry.bytes = 1234
   await api.receiveSaved({ ready: true, list: [entry], removed: [] })

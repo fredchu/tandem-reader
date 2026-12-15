@@ -6,7 +6,7 @@
   import { browser, subscribePlayer, player, now, toast, go } from '../lib/session.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { catNo, stripes, fmtTime } from '../lib/catno'
-  import { openNativeItem, clearing, changed, deleting, newer, unavailable, isSaved, saveItem, removeItem, keepRecent, cacheMarks, marksUrl } from '../lib/offline'
+  import { openNativeItem, clearing, changed, deleting, newer, unavailable, isSaved, audioProgress, saveItem, removeItem, keepRecent, cacheMarks, marksUrl } from '../lib/offline'
   import Icon from '../ui/Icon.svelte'
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
@@ -139,8 +139,10 @@
     if (!item) return
     notice = clearing(id) ? deleting : changed(id, item.audio?.url) ? newer : notice === unavailable ? unavailable : ''
     offline = !notice && isSaved(id)
+    downloading = offline ? null : audioProgress(id, item.audio?.url)
   }
   let offline = $state(false)
+  let downloading = $state<number | null>(null)
   let simplified = $state(false)
   let online = $state(navigator.onLine)
   let flow = $state<'y' | 'cols' | 'vrl' | 'page'>('y')
@@ -1330,8 +1332,8 @@
           {#if item}
             <div class="opt">
               <span>存到手機<small>{offline ? '沒網路也能讀' : item.audio ? '連同有聲書一起存' : '存整本書'}</small></span>
-              <button class="btn" onclick={toggleOffline} disabled={saving >= 0}>
-                {#if saving >= 0}<span class="cond">{saving}%</span>{:else if offline || notice === newer}<Icon name="trash" size={16} /> 移除{:else}<Icon name="save" size={16} /> 存下來{/if}
+              <button class="btn" onclick={toggleOffline} disabled={saving >= 0 || downloading !== null}>
+                {#if saving >= 0}<span class="cond">{saving}%</span>{:else if downloading !== null}下載中 <span class="cond">{Math.round(downloading * 100)}%</span>{:else if offline || notice === newer}<Icon name="trash" size={16} /> 移除{:else}<Icon name="save" size={16} /> 存下來{/if}
               </button>
             </div>
           {/if}

@@ -60,6 +60,11 @@ export function savedList() {
   }
   return list
 }
+// 原生正在下載（含系統自動重試）這一版音檔時回進度 0–1，其他情況回 null。
+export function audioProgress(id: string, url?: string) {
+  const entry = native ? inventory.list.find(e => e.bookId === id && e.audioUrl === url) : undefined
+  return entry && (entry.state === 'queued' || entry.state === 'downloading') ? entry.frac : null
+}
 // 清單列出可離線開啟的快照；閱讀頁另外判斷目前這一版是否已存。
 export function isSaved(id: string) {
   const saved = savedList()[id]
