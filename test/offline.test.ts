@@ -100,6 +100,8 @@ test('V1–V4、V7、V9、W5：最近看過升級手動存，版本化字幕與�
   assert.equal(api.savedList().book.bytes, 1234)
   assert.equal((await api.storageInfo()).usage, 1234)
   assert.ok(await api.offlineReady('book'))
+  files.set('/index.html', new Response(html.replaceAll('/assets/', './assets/')))
+  assert.ok(await api.offlineReady('book'))
   for (const key of ['/assets/main.css', '/api/library', '/api/md/book']) {
     const old = files.get(key)!
     files.delete(key)
@@ -172,4 +174,13 @@ for (const known of [true, false]) test('V8：原生沒有下載紀錄也能移�
   assert.ok(!messages.some(m => m.cmd === 'ackRemoved'))
   await api.saveItem('book', () => {})
   assert.equal(messages.at(-1).audioUrl, audio.url)
+})
+
+test('相對路徑外殼以根路徑快取程式與樣式', async () => {
+  const { context, files } = environment()
+  context.fetch = async url => new Response(url === '/index.html' ? html.replaceAll('/assets/', './assets/') : url)
+  await runInNewContext(readFileSync('public/sw.js', 'utf8') + '\nprepareShell()', {
+    ...context, self: { addEventListener() {} },
+  })
+  assert.deepEqual([...files.keys()].sort(), ['/assets/main.css', '/assets/main.js', '/index.html'])
 })

@@ -1,11 +1,11 @@
-import { isNewer, scriptFromHtml } from '../../shared/build-id'
+import { currentScriptPath, isNewer, scriptFromHtml } from '../../shared/build-id'
 
 export async function checkUpdate(): Promise<'new' | 'same' | 'offline'> {
   try {
     const res = await fetch('/index.html?fresh=' + Date.now(), { cache: 'no-store' })
     if (res.status !== 200) return 'offline'
     const remote = scriptFromHtml(await res.text())
-    const current = document.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute('src') ?? null
+    const current = currentScriptPath()
     return isNewer(current, remote) ? 'new' : 'same'
   } catch {
     return 'offline'

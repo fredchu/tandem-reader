@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 
 export default defineConfig({
+  base: './',
   plugins: [svelte()],
   define: { __APP_VERSION__: JSON.stringify(version) },
   server: { proxy: { '/api': 'http://127.0.0.1:8890' } },

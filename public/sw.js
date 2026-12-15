@@ -19,7 +19,7 @@ async function refreshShell() {
   const index = await fetch('/index.html', { cache: 'no-store' })
   if (!index.ok) throw new Error('入口下載失敗')
   const html = await index.clone().text()
-  const urls = [...html.matchAll(/(?:src|href)=["'](\/assets\/[^"']+\.(?:js|css)(?:\?[^"']*)?)["']/g)].map(m => m[1])
+  const urls = [...html.matchAll(/(?:src|href)=["']\.?(\/assets\/[^"']+\.(?:js|css)(?:\?[^"']*)?)["']/g)].map(m => m[1])
   if (!urls.some(u => /\.js(\?|$)/.test(u))) throw new Error('入口缺少程式')
   await Promise.all(urls.map(async url => {
     if (await cache.match(url)) return

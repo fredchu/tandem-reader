@@ -36,3 +36,7 @@ test('isNewer requires two non-null, different identities', () => {
   assert.equal(isNewer(src, null), false)
   assert.equal(isNewer(null, null), false)
 })
+
+test('相對路徑的入口沿用根路徑的版本識別', () => {
+  assert.equal(scriptFromHtml(`<script type="module" src=".${src}"></script>`), src)
+})

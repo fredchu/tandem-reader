@@ -209,7 +209,7 @@ export async function offlineReady(id: string) {
   const shell = await caches.open('tandem-shell-v2')
   const index = await shell.match('/index.html')
   if (!index) return false
-  const assets = [...(await index.text()).matchAll(/(?:src|href)=["'](\/assets\/[^"']+\.(?:js|css)(?:\?[^"']*)?)["']/g)]
+  const assets = [...(await index.text()).matchAll(/(?:src|href)=["']\.?(\/assets\/[^"']+\.(?:js|css)(?:\?[^"']*)?)["']/g)]
   if (!assets.some(m => /\.js(\?|$)/.test(m[1]))) return false
   for (const [, url] of assets) if (!await shell.match(url)) return false
   const cache = await caches.open(CACHE)

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { currentScriptPath } from '../../shared/build-id'
   import { native } from '../reader/native'
   import { onMount } from 'svelte'
   import { getJson, send, sharingEnabled, listShares, deleteShare, type ShareView } from '../lib/api'
@@ -15,7 +16,7 @@
   let status = $state<Status | null>(null)
 
   const version = __APP_VERSION__
-  const script = document.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute('src')
+  const script = currentScriptPath()
   const fingerprint = script?.match(/\/assets\/index-([^/]+)\.js$/)?.[1] ?? '開發版'
   let checking = $state(false)
 
