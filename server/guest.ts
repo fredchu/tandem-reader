@@ -134,6 +134,14 @@ href xlink:href src poster
 xmlns xmlns:xlink xmlns:epub viewbox preserveaspectratio d x y x1 x2 y1 y2 cx cy r rx ry points transform fill stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray opacity fill-opacity stroke-opacity fill-rule clip-rule font-size font-family font-weight font-style text-anchor dominant-baseline dx dy rotate offset stop-color stop-opacity gradientunits gradienttransform patternunits markerwidth markerheight refx refy orient
 mathvariant mathsize displaystyle scriptlevel display stretchy fence separator lspace rspace accent accentunder linethickness columnalign rowalign encoding`.split(/\s+/))
 
+// 純文字屬性：值只會被當成字，不進 CSS 解析器
+const TEXT_ATTR = /^(title|alt|abbr|aria-[a-z0-9_.-]+|data-[a-z0-9_.-]+)$/
+// SVG 呈現屬性會被當 CSS 讀：只准顏色字與數字
+const PAINT_ATTR = /^(fill|stroke|stop-color|color|flood-color|lighting-color)$/
+const PAINT_VALUE = /^(none|currentcolor|transparent|inherit|[a-z]+|#[0-9a-f]{3,8})$/i
+// transform 類只准數字參數的函式
+const TRANSFORM_VALUE = /^(\s*(matrix|translate|scale|rotate|skewx|skewy)\s*\(\s*[-+0-9.e,\s]*\)\s*,?)*$/i
+
 type Tag = { end: boolean; name: string; attrs: [string, string | undefined][]; self: boolean; next: number } | null
 // 照 HTML5 的讀法逐字讀一個標籤：只有等號後第一個字是引號才算引號值；沒引號的值遇空白或 > 結束，裡面的引號是普通字。
 // 讀到結尾還沒結束的標籤，瀏覽器整個丟掉：回 null
@@ -176,7 +184,6 @@ export function guestBookHtml(html: string, code: string) {
   // 只認安全字元：沒有 &（實體）、引號、空白、..
   const inShare = (v: string) => v.startsWith(mine) && /^[A-Za-z0-9/_.%~-]+(\?[A-Za-z0-9=._-]*)?$/.test(v) && !/\.\.|%2e|%5c/i.test(v)
   const attr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const lower = html.toLowerCase()
   let out = ''
   let i = 0
   while (i < html.length) {
@@ -207,9 +214,10 @@ export function guestBookHtml(html: string, code: string) {
     i = t.next
     if (!t.end && DROP_WITH_BODY.has(t.name)) {
       // 瀏覽器要讀到 </style 後面接空白、/ 或 > 才算結束；沒結束就到章尾
-      const re = new RegExp(`</${t.name}[\\t\\n\\f\\r />]`, 'g')
+      // 直接在原字串上不分大小寫找：先轉小寫再回切，遇到 İ 這類變長的字會錯位
+      const re = new RegExp(`</${t.name}[\\t\\n\\f\\r />]`, 'gi')
       re.lastIndex = i
-      const m = re.exec(lower)
+      const m = re.exec(html)
       if (!m) break
       const close = readTag(html, m.index)
       if (!close) break
@@ -226,7 +234,14 @@ export function guestBookHtml(html: string, code: string) {
       if (raw === undefined) { attrs.push(key); continue }
       const v = decodeEntities(raw).replace(/[\t\n\r]/g, '').trim()
       // 輸出的是這裡解過再跳脫的值，瀏覽器看到的就是這裡檢查的；解不開的實體會變成字面上的 &
-      if (/url\s*\(|image-set|@import|expression/i.test(v) || (key === 'style' && /\\|&/.test(v))) continue
+      if (/url\s*\(|image-set|@import|expression/i.test(v)) continue
+      // 網址類屬性下面另有更嚴的檢查；其餘不是純文字的屬性：
+      if (!TEXT_ATTR.test(key) && !/^(href|xlink:href|src|poster)$/.test(key)) {
+        // 不是純文字的屬性：反斜線（CSS 跳脫）、解不開的實體一律不要；style 以外不准任何函式括號（transform 另外看）
+        if (/[\\&]/.test(v)) continue
+        if (PAINT_ATTR.test(key) && !PAINT_VALUE.test(v)) continue
+        if (/transform$/.test(key) ? !TRANSFORM_VALUE.test(v) : key !== 'style' && /\(/.test(v)) continue
+      }
       if (key === 'href' || key === 'xlink:href') {
         if (v.startsWith('#') && /^#[\p{L}\p{N}_-]*$/u.test(v)) attrs.push(`${key}="${v}"`)
         else if (inShare(v)) attrs.push(`${key}="${v}"`)

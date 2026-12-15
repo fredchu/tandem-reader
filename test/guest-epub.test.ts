@@ -146,6 +146,30 @@ test('review B3: comments cannot splice script, meta or embed back together', ()
   assert.ok(!out.includes('/api/library') || !realTags(out).some((t) => /url|src/.test(t)), out)
 })
 
+test('review B4: svg paint attributes cannot smuggle css escapes or functions', () => {
+  for (const html of [
+    `<svg width="60" height="60"><rect width="60" height="60" fill="\\75 rl(/api/library?via=svg-fill-hex#p)" /></svg>`,
+    `<svg width="60" height="60"><rect width="60" height="60" fill="u\\rl(/api/library?via=svg-fill-bs#p)" /></svg>`,
+    `<svg width="60" height="60"><rect width="60" height="60" stroke="\\75 rl(/api/library?via=svg-stroke-hex#p)" stroke-width="5" /></svg>`,
+    `<svg><rect fill="u&#x5c;rl(/api/library)" stop-color="var(--x)" font-family="\\75" /></svg>`,
+  ]) {
+    const out = guestBookHtml(html, code)
+    noEscape(out)
+    assert.ok(!/\\|api|\(/.test(out), `${html} → ${out}`)
+  }
+  // 外連網址裡的 & 與括號不受影響（網址類另有檢查）
+  assert.ok(guestBookHtml('<a href="https://example.com/w/A_(b)?x=1&amp;y=2">外</a>', code).includes('href="https://example.com/w/A_(b)?x=1&amp;y=2"'))
+  // 正常的顏色、數字、transform 照留
+  const ok = guestBookHtml(`<svg viewBox="0 0 10 10"><g transform="translate(1, 2) scale(0.5)"><rect fill="#ff0000" stroke="currentColor" stroke-width="1.5" opacity="0.4" /><path d="M0 0L10 10" fill="none" /></g></svg>`, code)
+  for (const keep of ['fill="#ff0000"', 'stroke="currentColor"', 'stroke-width="1.5"', 'transform="translate(1, 2) scale(0.5)"', 'd="M0 0L10 10"', 'fill="none"', 'viewbox="0 0 10 10"']) assert.ok(ok.includes(keep), `${keep}: ${ok}`)
+})
+
+test('review N5: case-folding that changes length does not swallow text after <style>', () => {
+  const out = guestBookHtml('İ'.repeat(15) + '<style>.bk{background:url(/api/library)}</style><p>after</p>', code)
+  assert.ok(out.includes('<p>after</p>'), out)
+  assert.ok(!out.includes('api'), out)
+})
+
 test('review N1: out-of-range character references do not break the chapter', () => {
   const out = guestBookHtml('<p title="&#99999999;">第三章合法內容</p><p title="&#x110000;">二</p><p title="&#xD800;">三</p>', code)
   assert.ok(out.includes('第三章合法內容') && out.includes('二') && out.includes('三'))
