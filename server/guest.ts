@@ -63,12 +63,18 @@ const squash = (s: string) => s.replace(/\s/g, '')
 export function describe(html: string, o: { title: string; domains: string[]; convert: Convert }) {
   let root: Node
   try { root = parseHtmlTree(html) } catch { return '' }
-  const blocks: { tag: string; text: string }[] = []
+  const blocks: { tag: string; text: string; firstBreak: number }[] = []
   let cur = ''
-  const flush = (tag: string) => { if (cur.trim()) blocks.push({ tag, text: cur }); cur = '' }
+  let firstBreak: number | undefined
+  const flush = (tag: string) => {
+    if (cur.trim()) blocks.push({ tag, text: cur, firstBreak: firstBreak ?? cur.length })
+    cur = ''
+    firstBreak = undefined
+  }
   const walk = (n: Node, tag: string) => {
     if (n.tag === '#text') return void (cur += n.text)
     if (n.attrs['data-ui'] !== undefined) return
+    if (n.tag === 'br') firstBreak ??= cur.length
     if (BLOCK.has(n.tag)) { flush(tag); n.children.forEach((c) => walk(c, n.tag)); flush(n.tag) } else n.children.forEach((c) => walk(c, tag))
   }
   walk(root, 'p')
@@ -76,13 +82,17 @@ export function describe(html: string, o: { title: string; domains: string[]; co
   const domains = o.domains.map((d) => d.trim().toLowerCase()).filter(Boolean)
   const title = squash(o.title)
   const parts: string[] = []
+  const normalize = (s: string) => s.replace(/\s+/g, ' ').trim()
   for (const b of blocks) {
-    const text = b.text.replace(/\s+/g, ' ').trim()
+    let text = normalize(b.text)
     if (/^h[1-6]$/.test(b.tag) && squash(o.convert ? o.convert(text) : text) === title) continue
     const lower = text.toLowerCase()
     if (NEWSLETTER.test(text) || domains.some((d) => lower.includes(d))) continue
-    // 電子報開頭可能直接稱呼收件人，略過頁首後才判斷第一段。
-    if (!parts.length && GREETING.test(text) && [...text].length <= 40) continue
+    // 稱呼可能獨立成段，也可能只用第一個 br 隔開正文。
+    if (!parts.length) {
+      const line = normalize(b.text.slice(0, b.firstBreak))
+      if (GREETING.test(line) && [...line].length <= 40) text = normalize(b.text.slice(b.firstBreak))
+    }
     const sentences = text.match(/[^。！？!?；;]+[。！？!?；;]*/g) ?? []
     const kept = sentences.filter((x) => !LINKY.test(x)).map((x) => x.trim()).filter(Boolean)
     if (kept.length) parts.push(kept.join(''))

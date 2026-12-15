@@ -531,3 +531,12 @@ test('preview description skips short opening greetings after newsletter headers
     assert.equal(describe(`<p>${text}</p>`, options), text)
   }
 })
+
+test('preview description keeps the first sentence after a greeting and br in one paragraph', () => {
+  const options = { title: '週報', domains: [], convert: null }
+  const body = '2026 年 8 月中旬，華爾街日報…'
+  const html = `<p><strong>Dear Alex Doe,</strong><br>${body}</p>`
+  assert.equal(describe(html, options), body)
+  assert.equal(describe(`<p>前言。</p>${html}`, options), `前言。 Dear Alex Doe,${body}`)
+  assert.equal(describe(`<p>Hi Alex<br>${body}</p>`, options), `Hi Alex${body}`)
+})
