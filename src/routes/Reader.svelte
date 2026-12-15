@@ -915,9 +915,12 @@
     shareBusy = true
     try {
       if (option === 'enabled' && share) {
-        // 回 false＝別的分頁早就關掉了：結果一樣，直接當成已關閉
-        await deleteShare(share.code)
-        share = null
+        // 回 false＝這個碼已經不在了。別的分頁可能關掉後又重開了新碼：問伺服器現況，照實顯示，不能當成已關閉
+        if (await deleteShare(share.code)) share = null
+        else {
+          share = await getShare(id)
+          if (share) toast('別的分頁重開過分享，網址已換新；要關掉請再按一次')
+        }
       } else {
         // 其他分頁可能已撤銷或重開分享，只有明確開啟才可建立新碼。
         if (option !== 'enabled') {
