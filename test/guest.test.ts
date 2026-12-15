@@ -152,11 +152,12 @@ test('guest page rewrites the shell and escapes preview fields', () => {
   assert.ok(!out.includes('href="/favicon.svg"'))
   assert.ok(out.includes('<link rel="icon" href="/s/favicon.svg" type="image/svg+xml">'))
   assert.ok(out.includes(`<meta name="tandem-guest" content="${code}">`))
-  assert.ok(out.includes('<title>標題&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;</title>'), out)
+  assert.ok(out.includes('<title>標題&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;｜A&amp;B</title>'), out)
   assert.equal(out.match(/<script/g)?.length, 1, '只剩自家程式那一個')
   assert.ok(out.includes('./assets/index-ab.js'))
   for (const f of [
-    '<meta property="og:title" content="標題&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;">',
+    '<meta property="og:title" content="標題&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;｜A&amp;B">',
+    '<meta name="twitter:title" content="標題&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;｜A&amp;B">',
     '<meta property="og:description" content="描述&quot;&lt;">',
     '<meta name="description" content="描述&quot;&lt;">',
     '<meta name="twitter:description" content="描述&quot;&lt;">',
@@ -522,6 +523,12 @@ test('guest page keeps multiline titles on one line in preview attributes', () =
   for (const key of ['og:title', 'og:image:alt', 'twitter:title']) {
     assert.ok(out.includes(`"${key}" content="甲 乙 丙 丁">`), key)
   }
+})
+
+test('guest page title skips the author when missing or already in the title', () => {
+  const page = (title: string, author: string) => guestPage(INDEX, { code, publicBase: 'https://read.example.com', title, author, description: '', image: null, locale: 'zh_TW' })
+  assert.ok(page('書', '').includes('<meta property="og:title" content="書">'))
+  assert.ok(page('阿明週報第3期', '阿明').includes('<meta property="og:title" content="阿明週報第3期">'))
 })
 
 test('preview description skips short opening greetings after newsletter headers', () => {

@@ -388,6 +388,8 @@ export function firstImage(html: string, code: string, ok: (name: string) => boo
 // 閱讀器外殼改成訪客版：拿掉帶登入憑證的 manifest 與 App 圖示、小圖示指到 /s/ 裡、寫入預覽欄位
 export function guestPage(index: string, o: { code: string; publicBase: string; title: string; author: string; description: string; image: string | null; locale: string }) {
   const url = `${o.publicBase}/s/${o.code}`
+  // 預覽標題帶作者；沒作者或標題已含作者就不加
+  const title = o.author && !o.title.includes(o.author) ? `${o.title}｜${o.author}` : o.title
   const image = o.image ? `${o.publicBase}${o.image}` : `${o.publicBase}/s/og.png`
   const meta = (k: 'name' | 'property', key: string, v: string) => `<meta ${k}="${key}" content="${esc(v)}">`
   const head = [
@@ -397,7 +399,7 @@ export function guestPage(index: string, o: { code: string; publicBase: string; 
     ...(o.description ? [meta('name', 'description', o.description)] : []),
     meta('property', 'og:type', 'article'),
     meta('property', 'og:site_name', '並讀'),
-    meta('property', 'og:title', o.title),
+    meta('property', 'og:title', title),
     ...(o.description ? [meta('property', 'og:description', o.description)] : []),
     meta('property', 'og:url', url),
     meta('property', 'og:locale', o.locale),
@@ -406,12 +408,12 @@ export function guestPage(index: string, o: { code: string; publicBase: string; 
     ...(o.image ? [] : [meta('property', 'og:image:width', '1200'), meta('property', 'og:image:height', '630')]),
     ...(o.author ? [meta('property', 'article:author', o.author)] : []),
     meta('name', 'twitter:card', 'summary_large_image'),
-    meta('name', 'twitter:title', o.title),
+    meta('name', 'twitter:title', title),
     ...(o.description ? [meta('name', 'twitter:description', o.description)] : []),
     meta('name', 'twitter:image', image),
   ].join('\n    ')
   return index
     .replace(/[ \t]*<link\b[^>]*\brel=["']?(manifest|apple-touch-icon)\b[^>]*>\s*\n?/gi, '')
     .replace(/[ \t]*<link\b[^>]*\brel=["']?icon\b[^>]*>\s*\n?/gi, '')
-    .replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${esc(o.title)}</title>\n    <link rel="icon" href="/s/favicon.svg" type="image/svg+xml">\n    ${head}`)
+    .replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${esc(title)}</title>\n    <link rel="icon" href="/s/favicon.svg" type="image/svg+xml">\n    ${head}`)
 }
