@@ -140,7 +140,7 @@ sources:
     return (await s.api('/api/marks', 'POST', { item: md, ch: 0, start, end: start + q.length, quote, note, color: 'line' })).id
   }
   await mark('第一段有一句要劃線的話。', '祕密備註<script>"')
-  await mark('第二段會被改掉的句子。', null)
+  await mark('第二段會被改掉的句子。', '失效劃線的備註')
 
   assert.deepEqual(await s.api(`/api/share/${md}`), {})
   const view = await s.api(`/api/share/${md}`, 'PUT', { marks: true, notes: false, s2t: false })
@@ -266,8 +266,11 @@ sources:
     const next = (await s.scanned(md)).md
     const projected = await s.api(`/api/marks/${next}?s2t=0`)
     assert.deepEqual(projected.map((m: any) => m.unresolved).sort(), [false, true], '真的造出一筆找不到原位的劃線')
+    await s.api(`/api/share/${md}`, 'PUT', { marks: true, notes: true, s2t: false })
     const body = await (await s.send(`/s/${code}`, 'GET', undefined, anon)).text()
     assert.equal(body.match(/<mark/g)?.length, 1, '只剩找得到位置的那段')
+    assert.ok(body.includes('祕密備註'), '帶備註確實開著')
+    assert.ok(!body.includes('失效劃線的備註'), '找不到原位的劃線，備註也不出現')
     assert.ok(body.includes('這段已經整個換掉了'))
     const list = await s.api('/api/shares')
     assert.equal(list.length, 1)
