@@ -139,8 +139,10 @@ const TEXT_ATTR = /^(title|alt|abbr|aria-[a-z0-9_.-]+|data-[a-z0-9_.-]+)$/
 // SVG 呈現屬性會被當 CSS 讀：只准顏色字與數字
 const PAINT_ATTR = /^(fill|stroke|stop-color|color|flood-color|lighting-color)$/
 const PAINT_VALUE = /^(none|currentcolor|transparent|inherit|[a-z]+|#[0-9a-f]{3,8})$/i
-// transform 類只准數字參數的函式
-const TRANSFORM_VALUE = /^(\s*(matrix|translate|scale|rotate|skewx|skewy)\s*\(\s*[-+0-9.e,\s]*\)\s*,?)*$/i
+// transform 類只准數字參數的函式：先拿掉每個函式，剩下的只能是空白與逗號。
+// 不寫成一條重複整段的正規式，那種寫法遇到刻意構造的值會慢到指數級
+const TRANSFORM_FN = /(matrix|translate|scale|rotate|skewx|skewy)\s*\([-+0-9.e,\s]*\)/gi
+const okTransform = (v: string) => v.length <= 2000 && /^[\s,]*$/.test(v.replace(TRANSFORM_FN, ''))
 
 type Tag = { end: boolean; name: string; attrs: [string, string | undefined][]; self: boolean; next: number } | null
 // 照 HTML5 的讀法逐字讀一個標籤：只有等號後第一個字是引號才算引號值；沒引號的值遇空白或 > 結束，裡面的引號是普通字。
@@ -240,7 +242,7 @@ export function guestBookHtml(html: string, code: string) {
         // 不是純文字的屬性：反斜線（CSS 跳脫）、解不開的實體一律不要；style 以外不准任何函式括號（transform 另外看）
         if (/[\\&]/.test(v)) continue
         if (PAINT_ATTR.test(key) && !PAINT_VALUE.test(v)) continue
-        if (/transform$/.test(key) ? !TRANSFORM_VALUE.test(v) : key !== 'style' && /\(/.test(v)) continue
+        if (/transform$/.test(key) ? !okTransform(v) : key !== 'style' && /\(/.test(v)) continue
       }
       if (key === 'href' || key === 'xlink:href') {
         if (v.startsWith('#') && /^#[\p{L}\p{N}_-]*$/u.test(v)) attrs.push(`${key}="${v}"`)

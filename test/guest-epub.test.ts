@@ -164,6 +164,14 @@ test('review B4: svg paint attributes cannot smuggle css escapes or functions', 
   for (const keep of ['fill="#ff0000"', 'stroke="currentColor"', 'stroke-width="1.5"', 'transform="translate(1, 2) scale(0.5)"', 'd="M0 0L10 10"', 'fill="none"', 'viewbox="0 0 10 10"']) assert.ok(ok.includes(keep), `${keep}: ${ok}`)
 })
 
+test('transform check runs in linear time on crafted values', () => {
+  const t = performance.now()
+  const out = guestBookHtml(`<svg><g transform="${'scale(1) '.repeat(40)}!"></g><g transform="${'scale(1) '.repeat(3)}"></g></svg>`, code)
+  assert.ok(performance.now() - t < 200, `${Math.round(performance.now() - t)} ms`)
+  assert.ok(!out.includes('!'), out)
+  assert.ok(out.includes('transform="scale(1) scale(1) scale(1)"'), out)
+})
+
 test('review N5: case-folding that changes length does not swallow text after <style>', () => {
   const out = guestBookHtml('İ'.repeat(15) + '<style>.bk{background:url(/api/library)}</style><p>after</p>', code)
   assert.ok(out.includes('<p>after</p>'), out)
