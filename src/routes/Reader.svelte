@@ -985,6 +985,15 @@
     }
   }
 
+  // App（iPhone／Vision Pro）裡才有：交給原生跳系統分享選單；文字照預覽標題規則「標題｜作者」
+  const nativeShare = window.webkit?.messageHandlers?.tandemShare
+  function openShareSheet(url: string, button: HTMLElement) {
+    if (!item || !nativeShare) return
+    const text = item.author && !item.title.includes(item.author) ? `${item.title}｜${item.author}` : item.title
+    const r = button.getBoundingClientRect()
+    nativeShare.postMessage({ text, url, x: r.x, y: r.y, w: r.width, h: r.height })
+  }
+
   async function copyShare(url: string) {
     try {
       await navigator.clipboard.writeText(url)
@@ -1464,6 +1473,7 @@
               <div class="opt share-url">
                 <small>{url}</small>
                 <button class="btn" disabled={shareBusy} onclick={() => copyShare(url)}>複製網址</button>
+                {#if nativeShare}<button class="btn" disabled={shareBusy} onclick={(e) => openShareSheet(url, e.currentTarget)}>分享…</button>{/if}
               </div>
             {/if}
           {/if}

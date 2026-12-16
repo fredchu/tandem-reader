@@ -20,7 +20,7 @@ type Message = { cmd: string; [key: string]: unknown }
 type Handler = { postMessage(message: Message): void }
 declare global {
   interface Window {
-    webkit?: { messageHandlers?: { tandemAudio?: Handler } }
+    webkit?: { messageHandlers?: { tandemAudio?: Handler; tandemShare?: { postMessage(message: unknown): void } } }
     __tandemNativePos?: Record<string, Pos>
     __tandemNativeSaved?: Inventory
     __tandemAudio: {
