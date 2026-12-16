@@ -1,5 +1,27 @@
 # Changelog ／ 更新紀錄
 
+## 0.10.0 - 2026-12-16
+
+### Features ／ 功能
+- Share an article or an ebook with a link. Set `publicBase:` in `tandem.yaml`, then turn on the share switch in the display panel. Anyone with the link opens `/s/<code>` without signing in and gets the Tandem reader in read-only guest mode: text only, no audio, optionally with your highlights and notes. Visitors cannot highlight and nothing they do is saved. Turning sharing off (in the reader or in Settings, which lists every shared item) makes the link stop working.
+  文章和電子書都能用網址分享。在 `tandem.yaml` 設 `publicBase:`，再到「顯示」打開分享開關。拿到網址的人免登入打開 `/s/<碼>`，看到唯讀的訪客版閱讀器：只有文字、沒有聲音，可選擇帶上你的畫線和備註。訪客不能畫線，做什麼都不會存。在閱讀器或設定頁（列出所有分享中的項目）關掉分享，網址就失效。
+- Shared copies drop personal links: newsletter links from domains listed in `shareStripDomains:` (unsubscribe, view in browser), personal tracking links, and the greeting line at the top of newsletters. Only this item's own pictures are served; ebooks are sent through an allow-list filter.
+  分享出去的版本會拿掉個人連結：`shareStripDomains:` 列出網域的電子報連結（退訂、在瀏覽器開啟）、帶個人追蹤碼的連結，以及電子報開頭的稱呼。只送這一篇自己的圖片；電子書內容過白名單才送出。
+- Link previews: pasting a share link into LINE, Facebook, X, Discord, Telegram, Slack and similar apps shows a card with the title and author (「標題｜作者」), a description from the opening text, and the first picture or the book cover. `robots.txt` lets only preview bots read `/s/`; pages are marked not to be indexed.
+  連結預覽：分享網址貼到 LINE、Facebook、X、Discord、Telegram、Slack 等，會出現卡片：標題帶作者（「標題｜作者」）、開頭文字做的描述、第一張圖或書封。`robots.txt` 只讓預覽程式讀 `/s/`，頁面也標明不收錄。
+- Groundwork for the native iOS app: the app can play audio natively, gets permission to save reading position, and checks the offline copy's version.
+  為原生 iOS App 鋪路：App 可以用原生播放、取得寫入閱讀進度的權限、檢查離線副本的版本。
+
+### Fixes ／ 修正
+- In the iOS app, the download button shows 下載中 N% ("Downloading N%") and is disabled while an audio file downloads, including automatic retries.
+  iOS App 下載音檔時（含系統自動重試），按鈕顯示「下載中 N%」並停用。
+- Reading position is no longer overwritten before a chapter finishes opening; a usable offline copy is kept, and an empty download list no longer breaks the offline page.
+  章節還沒打開前不再覆寫閱讀進度；可用的離線副本會保留，下載清單是空的也不會出錯。
+- After erasing a highlight, the page redraws once more on the next frame, so the erased highlight does not stay on screen.
+  擦掉畫線後下一個畫面再重畫一次，畫線不會殘留在畫面上。
+- `.avif` pictures are served as `image/avif`.
+  `.avif` 圖片回傳正確的類型 `image/avif`。
+
 ## 0.9.1 - 2026-12-13
 
 ### Fixes ／ 修正
