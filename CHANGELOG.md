@@ -1,5 +1,15 @@
 # Changelog ／ 更新紀錄
 
+## Unreleased
+
+### Features ／ 功能
+- Publication dates: shelf cards (list and cover wall), the reader's table of contents and shared pages show when an article was published (`2020-11-22`) or the year an ebook came out (`2015 年`). Articles use `published_at`/`published` in front matter; audio articles use the sidecar's `pubdate_iso`; ebooks use the OPF `dc:date` (original publication first, then publication, then the first valid one), shown to the year only. Items paired with an audio article (podcast or column episodes) use the audio's date. Obviously fake dates (before 1400 or in the future) are dropped; nothing is shown when there is no date. The date an item was added, catalog numbers, the default order and `tandem new` are unchanged.
+  顯示發表／出版日期：書櫃卡片（清單與封面牆）、閱讀頁目錄、分享頁顯示文章的發表日（`2020-11-22`）或電子書的出版年（`2015 年`）。文章用前置欄位 `published_at`／`published`；有聲文章用說明檔的 `pubdate_iso`；電子書用 OPF 的 `dc:date`（初版日優先，其次出版日，再其次第一個有效的），只顯示到年。配了有聲文章（podcast、專欄音檔）的作品以音檔日期為準。明顯的假日期（早於 1400 年或晚於今天）會丟掉；沒有日期就不顯示。加入時間、書號、預設排序與 `tandem new` 都不變。
+- The shelf can be sorted by publication date (newest first, undated last; ties by date added). The button next to the search box switches between 最近加入 and 發表日, and the choice is remembered on this device.
+  書櫃可以照發表日排（新的在前、沒日期的排最後；同一天再照加入時間）。搜尋框旁的按鈕在「最近加入」與「發表日」之間切換，這台裝置會記住。
+- Existing items are re-read once after upgrading so their dates appear.
+  升級後既有項目會重讀一次，日期才會出現。
+
 ## 0.10.0 - 2026-12-16
 
 ### Features ／ 功能

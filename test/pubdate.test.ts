@@ -64,6 +64,7 @@ test('pubOf：書到年、有聲文章音檔優先、有聲書音檔不補', () 
   assert.deepEqual(pubOf('audio', article, article), { date: '2025-06-01', prec: 'day' })
   assert.equal(pubOf('audio', { kind: 'book' }, { kind: 'book' }), null)
   assert.equal(pubOf('md', {}, null), null)
+  assert.deepEqual(pubOf('epub', book, null, true), { date: '2015-03-02', prec: 'day' })
 })
 
 const opf = (title: string, dates: string) =>
@@ -260,6 +261,11 @@ test('書櫃、單本、訪客單本都帶同一個日期', async (t) => {
   assert.equal(show(by('單獨有聲文章')), '2024-02-03')
   assert.equal(show(by('單獨有聲書')), null)
 
+  // 排序用完整日期：書不截到年
+  assert.equal(by('書-day').pubSort, '2015-03-02')
+  assert.equal(by('書-podcast').pubSort, '2025-06-02')
+  assert.equal(by('書-none').pubSort, null)
+  assert.equal(by('書-audiobookNoDate').pubSort, null)
   const podcast = by('書-podcast')
   assert.deepEqual((await api(`/api/item/${podcast.id}`)).published, { date: '2025-06-02', prec: 'day' })
   assert.deepEqual((await api(`/api/item/${by('書-day').id}`)).published, { date: '2015', prec: 'year' })

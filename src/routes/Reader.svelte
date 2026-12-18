@@ -12,6 +12,7 @@
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
   import { guestCode } from '../lib/guest'
+  import { pubLabel } from '../../shared/text'
 
   let { id }: { id: string } = $props()
   // 訪客模式：只能讀分享的這一篇，不能寫、不記進度、沒有聲音。id 就是分享碼
@@ -1479,6 +1480,9 @@
           {/if}
           <ViewPanel {canColumns} zh={bookVertical || item?.lang === 'zh' || item?.lang === 'bi'} onlayout={relayout} />
         {:else}
+          {#if item?.published}
+            <p class="pubd cond">{item.realKind === 'epub' && item.published.prec === 'year' ? '出版' : '發表'} {pubLabel(item.published)}</p>
+          {/if}
           <ol class="toc" bind:this={toc}>
             {#each item && (item.kind === 'epub' || item.kind === 'md') ? item.chapters : [{ title: item?.title ?? '', chars: 0, subs: undefined }] as c, i}
               {#if c.title || c.chars > 200}
@@ -2319,6 +2323,11 @@
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  .pubd {
+    margin: 6px 18px 4px;
+    font-size: 13px;
+    opacity: 0.7;
   }
   .toc button {
     display: flex;

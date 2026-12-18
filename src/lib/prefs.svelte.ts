@@ -31,6 +31,7 @@ type Prefs = {
   controls: boolean // 下方的按鈕（播放器、上一頁下一頁、目錄）；收起時只留一條進度
   pageAnim: boolean // 翻頁時滑過去（電子紙一律不動）
   shelfView: 'list' | 'grid' // 書櫃：清單或封面牆
+  shelfSort: 'added' | 'pub' // 書櫃排序：最近加入或發表日
 }
 // 訪客的偏好存在自己的名稱底下：Fred 用同一個瀏覽器開分享網址，也不會讀到或改到平常的設定
 const KEY = guestCode ? 'tandem:guest:prefs' : 'tandem:prefs'
@@ -57,6 +58,7 @@ const defaults: Prefs = {
   controls: false,
   pageAnim: true,
   shelfView: 'list',
+  shelfSort: 'added',
 }
 function load(): Prefs {
   try {

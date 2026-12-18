@@ -31,6 +31,7 @@ export type Item = {
   cover: string | null
   description: string
   sourceUrl: string | null
+  published?: { date: string; prec: string } | null
   progress: any
   settings: { s2t?: boolean }
 }

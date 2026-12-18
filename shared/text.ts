@@ -159,13 +159,14 @@ export const pubToYear = (p: PubDate): PubDate => ({ date: p.date.slice(0, 4), p
 // 一個作品要顯示的日期。配了有聲文章（podcast、專欄）就只信音檔的上架日：
 // 那些 EPUB 的 dc:date 是電子書產生的時間。有聲書的音檔日期不採用（掃描時就沒存）。
 type PubMeta = { kind?: string; published?: string; publishedPrec?: PubDate['prec'] } | null | undefined
-export function pubOf(kind: string, m: PubMeta, am: PubMeta): PubDate | null {
+// full＝排序用，不截到年
+export function pubOf(kind: string, m: PubMeta, am: PubMeta, full = false): PubDate | null {
   const own = m?.published ? { date: m.published, prec: m.publishedPrec ?? 'day' } : null
   if (am?.kind === 'article') {
     if (am.published) return { date: am.published, prec: am.publishedPrec ?? 'day' }
     return kind === 'epub' ? null : own
   }
   if (!own) return null
-  return kind === 'epub' ? pubToYear(own) : own
+  return kind === 'epub' && !full ? pubToYear(own) : own
 }
 export const pubLabel =(p: { date: string; prec: string }) => (p.prec === 'year' ? `${p.date} 年` : p.date)

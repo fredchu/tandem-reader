@@ -196,6 +196,8 @@ app.get('/api/library', (c) => {
       bilingual: !!m.bilingual, imageBook: !!m.imageBook, chapters: m.chapters?.length ?? 1,
       progress: p ? { ch: p.pos.ch ?? 0, all: p.pos.all ?? null, at: p.at } : null, simplified: !!m.simplified,
       rating: ratings.get(r.id) ?? null, published: pubOf(r.kind, m, am),
+      // 照發表日排序用的完整日期（書顯示只到年，排序照月日）
+      pubSort: pubOf(r.kind, m, am, true)?.date ?? null,
     })
   }
   const nos = catNos(items)

@@ -6,6 +6,7 @@
   import { player, now, go } from '../lib/session.svelte'
   import Icon from '../ui/Icon.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
+  import { pubLabel } from '../../shared/text'
 
   type Entry = {
     no?: number | null
@@ -27,6 +28,8 @@
     simplified: boolean
     progress: { ch: number; all: number | null; at: number } | null
     rating: { value: number; count: number } | null
+    published: { date: string; prec: string } | null
+    pubSort: string | null
   }
   type Lib = { items: Entry[]; scan: { running: boolean; done: number; total: number; step: string; error: string | null } }
 
@@ -106,8 +109,22 @@
         const hay = (it.title + ' ' + it.author + ' ' + (it.category ?? '')).toLowerCase()
         return words.every((w) => hay.includes(w))
       })
-      .sort((a, b) => b.added - a.added)
+      .sort(prefs.shelfSort === 'pub' ? byPub : (a, b) => b.added - a.added)
   })
+  // 發表日新的在前，沒日期的排最後；同一天（或書只有年）再照加入時間
+  function byPub(a: Entry, b: Entry) {
+    if (a.pubSort !== b.pubSort) {
+      if (!a.pubSort) return 1
+      if (!b.pubSort) return -1
+      return a.pubSort < b.pubSort ? 1 : -1
+    }
+    return b.added - a.added
+  }
+  function toggleSort() {
+    prefs.shelfSort = prefs.shelfSort === 'pub' ? 'added' : 'pub'
+    limit = 60
+    savePrefs()
+  }
 
   const resume = $derived.by(() => {
     if (!lib || q || tab !== '全部') return []
@@ -164,10 +181,13 @@
       <button onclick={() => go('/pairs')} aria-label="配對有聲書"><Icon name="pair" /></button>
       <button onclick={() => go('/settings')} aria-label="設定"><Icon name="gear" /></button>
     </div>
-    <label class="search">
-      <Icon name="search" size={18} />
-      <input type="search" placeholder="找書名、作者" value={q} oninput={(e) => setQ(e.currentTarget.value)} />
-    </label>
+    <div class="find">
+      <label class="search">
+        <Icon name="search" size={18} />
+        <input type="search" placeholder="找書名、作者" value={q} oninput={(e) => setQ(e.currentTarget.value)} />
+      </label>
+      <button class="sort" onclick={toggleSort} aria-label={prefs.shelfSort === 'pub' ? '目前照發表日排，點一下改照最近加入' : '目前照最近加入排，點一下改照發表日'} title={prefs.shelfSort === 'pub' ? '改照最近加入排' : '改照發表日排'}>{prefs.shelfSort === 'pub' ? '發表日' : '最近加入'}</button>
+    </div>
     <nav class="tabs" aria-label="分類">
       {#each tabs as t}
         <button class:on={tab === t} onclick={() => setTab(t)}>{t}</button>
@@ -218,6 +238,7 @@
             <span class="no cond" title="第 {it.no} 本進書庫">{catNo(it.no)}</span>
             {#if it.audio}<span class="tag a">有聲</span>{/if}
             {#if saved[it.id]}<span class="tag s">已存</span>{/if}
+            {#if it.published}<span class="pd cond">{pubLabel(it.published)}</span>{/if}
             {#if it.progress}<span class="p cond">{pct(it)}%</span>{/if}
           </span>
         </a>
@@ -239,6 +260,7 @@
             </span>
             <span class="l2">
               {#if it.author}<span>{it.author}</span>{/if}
+              {#if it.published}<span class="pd cond">{pubLabel(it.published)}</span>{/if}
               {#if it.rating && it.rating.count >= MIN_RATINGS}<span class="tag r" title={`Hardcover：${it.rating.count} 人評分`}>★ {it.rating.value.toFixed(1)}</span>{/if}
               {#if it.audio}<span class="tag a">有聲 {fmtDur(it.audio.duration)}</span>{/if}
               {#if it.bilingual}<span class="tag">中英對照</span>{/if}
@@ -341,11 +363,26 @@
     letter-spacing: 0.3em;
     color: var(--tape-dim);
   }
+  .find {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .find .search {
+    flex: 1;
+    min-width: 0;
+  }
+  .sort {
+    flex: none;
+    padding: 0 10px;
+    border: 1.5px solid var(--tape-line);
+    color: var(--tape-ink);
+    font-size: 14px;
+  }
   .search {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-top: 10px;
     border: 1.5px solid var(--tape-line);
     padding: 0 10px;
     color: var(--tape-dim);
@@ -647,6 +684,9 @@
   }
   .src {
     margin-left: auto;
+  }
+  .pd {
+    white-space: nowrap;
   }
   .tapebar {
     height: 2px;
