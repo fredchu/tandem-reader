@@ -364,7 +364,7 @@ test('guest routes', async (t) => {
     assert.equal(r.status, 200)
     headersOk(r, 'item')
     const it = await r.json()
-    assert.deepEqual(Object.keys(it).sort(), ['audio', 'author', 'bilingual', 'chapters', 'cover', 'imageBook', 'kind', 'lang', 'progress', 'realKind', 'settings', 'share', 'simplified', 'title'])
+    assert.deepEqual(Object.keys(it).sort(), ['audio', 'author', 'bilingual', 'chapters', 'cover', 'imageBook', 'kind', 'lang', 'progress', 'published', 'realKind', 'settings', 'share', 'simplified', 'title'])
     assert.equal(it.title, '訪客測試')
     assert.equal(it.kind, 'md')
     assert.ok(!JSON.stringify(it).includes(s.md), '不給真的書 id')

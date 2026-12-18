@@ -13,7 +13,7 @@ import { updateRatings } from './ratings.ts'
 import { projectedMarks } from './marks.ts'
 import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
 import { readMd, renderMd, imgFile, imageMap } from './md.ts'
-import { parseVtt } from '../shared/text.ts'
+import { parseVtt, pubOf } from '../shared/text.ts'
 import { deleteShare, latestItem, listShares, putShare, shareByCode, ShareError, shareFor, type Share } from './share.ts'
 import { guestArticle, notFoundPage, s2t, shareImages } from './share-page.ts'
 import { GUEST_CSP, ROBOTS, describe, epubChapter, firstImage, guardCss, guestBookHtml, guestItem, guestMarks, guestPage, mdChapter, previewChapter, safeBookPath, type GuestChapter } from './guest.ts'
@@ -195,7 +195,7 @@ app.get('/api/library', (c) => {
       book: r.kind === 'epub' || (r.kind === 'audio' && m.kind === 'book'),
       bilingual: !!m.bilingual, imageBook: !!m.imageBook, chapters: m.chapters?.length ?? 1,
       progress: p ? { ch: p.pos.ch ?? 0, all: p.pos.all ?? null, at: p.at } : null, simplified: !!m.simplified,
-      rating: ratings.get(r.id) ?? null,
+      rating: ratings.get(r.id) ?? null, published: pubOf(r.kind, m, am),
     })
   }
   const nos = catNos(items)
@@ -241,6 +241,7 @@ function itemDetail(user: string, id: string) {
   const m = JSON.parse(v.meta)
   const aId = v.kind === 'audio' ? v.id : audioOf.get(v.id)
   const a = aId ? getVer(aId) : undefined
+  const published = pubOf(v.kind, m, a ? JSON.parse(a.meta) : null)
   let audio = null
   if (a) {
     const am = JSON.parse(a.meta)
@@ -262,7 +263,7 @@ function itemDetail(user: string, id: string) {
     bilingual: !!m.bilingual, imageBook: !!m.imageBook, simplified: !!m.simplified, chapters, audio, cover: v.cover || a?.cover ? `/api/cover/${v.cover ? v.id : a!.id}` : null,
     description: m.description ?? (a ? JSON.parse(a.meta).description : ''), sourceUrl: m.sourceUrl ?? null,
     progress: progressOf(user, v.id) ?? succ.map((s) => progressOf(user, s.old)).find(Boolean) ?? null, movedFrom: succ.map((s) => s.old),
-    settings: settings ? JSON.parse(settings.json) : {},
+    settings: settings ? JSON.parse(settings.json) : {}, published,
   }
 }
 app.get('/api/item/:id', (c) => {
@@ -712,7 +713,13 @@ app.get('/s/:code', guestSafe(async (c, a) => {
   })
   return c.body(page, 200, { ...SHARE_HEADERS, 'Content-Security-Policy': GUEST_CSP, 'Content-Type': 'text/html; charset=utf-8' })
 }))
-app.get('/s/:code/item', guestSafe((c, a) => guestJson(c, guestItem(a.v, a.s))))
+// 分享的作品配了有聲文章時，日期要跟書櫃一樣以音檔為準
+function guestPub(v: Ver) {
+  const aId = pairMaps().audioOf.get(v.id)
+  const a = aId ? getVer(aId) : undefined
+  return pubOf(v.kind, JSON.parse(v.meta), a ? JSON.parse(a.meta) : null)
+}
+app.get('/s/:code/item', guestSafe((c, a) => guestJson(c, { ...guestItem(a.v, a.s), published: guestPub(a.v) })))
 app.get('/s/:code/md', guestSafe((c, a) => a.v.kind === 'md' ? guestJson(c, { html: guestDoc(a).article.html }) : shareMissing(c)))
 app.get('/s/:code/doc/:n', guestSafe(async (c, a) => {
   const n = c.req.param('n') ?? ''

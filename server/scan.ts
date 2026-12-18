@@ -5,12 +5,15 @@ import type { Config, Source } from './config.ts'
 import type { Dbs } from './db.ts'
 import { readMeta, readEntry, docText, forget, anchorId, prepareForScan } from './epub.ts'
 import { readMd, mdTitle, renderMd, addHeadingIds } from './md.ts'
-import { parseVtt, titleKey, cjkRatio, coarseAlign, norm, cleanTitle, isSimplified } from '../shared/text.ts'
+import { parseVtt, titleKey, cjkRatio, coarseAlign, norm, cleanTitle, isSimplified, parsePubDate, pickPubDate, type PubDate } from '../shared/text.ts'
 
 export type ScanState = { running: boolean; startedAt: number; done: number; total: number; lastFinished: number; error: string | null; step: string }
 export const scanState: ScanState = { running: false, startedAt: 0, done: 0, total: 0, lastFinished: 0, error: null, step: '' }
 
 const SKIP = /^(00 索引|索引|README)\.md$/i
+// 版本列 meta 結構的版號：改了就讓舊列重讀一次（3＝加發表日期，音檔也納入）
+const META_V = 3
+const pubFields = (p: PubDate | null) => (p ? { published: p.date, publishedPrec: p.prec } : {})
 
 function walk(dir: string, exts: string[], out: string[] = []) {
   let names: string[] = []
@@ -87,7 +90,7 @@ async function scanEpub(file: string, src: Source, id: string): Promise<VersionR
     id, kind: 'epub', path: file, source: src.path, sourceLabel: src.label ?? '書', category: null,
     title: m.title || basename(file, '.epub'), author: m.author, lang: bilingual ? 'bi' : zhChars ? 'zh' : (m.lang || 'en'),
     identifier: m.identifier, cover: m.cover, added: Math.floor(statSync(file).mtimeMs),
-    meta: JSON.stringify({ tocV: 2, chapters, opfDir: m.opfDir, bilingual, imageBook, textLen, rawLang: m.lang, simplified: isSimplified(sample) }),
+    meta: JSON.stringify({ tocV: META_V, chapters, opfDir: m.opfDir, bilingual, imageBook, textLen, rawLang: m.lang, simplified: isSimplified(sample), ...pubFields(pickPubDate(m.dates)) }),
   }
 }
 
@@ -105,7 +108,7 @@ function scanMd(file: string, src: Source, id: string): VersionRow {
   return {
     id, kind: 'md', path: file, source: src.path, sourceLabel: top, category: cat,
     title, author, lang: cjkRatio(doc.body.slice(0, 3000)) > 0.3 ? 'zh' : 'en', identifier: String(doc.fm.source ?? ''),
-    cover: null, added: Math.floor(added), meta: JSON.stringify({ tocV: 2, ...(subs.length ? { subs } : {}), description: doc.fm.description ?? '', chars: doc.fm.char_count ?? null, sourceUrl: doc.fm.source ?? null, simplified: isSimplified(doc.body.slice(0, 6000)) }),
+    cover: null, added: Math.floor(added), meta: JSON.stringify({ tocV: META_V, ...pubFields(parsePubDate(doc.fm.published_at ?? doc.fm.published)), ...(subs.length ? { subs } : {}), description: doc.fm.description ?? '', chars: doc.fm.char_count ?? null, sourceUrl: doc.fm.source ?? null, simplified: isSimplified(doc.body.slice(0, 6000)) }),
   }
 }
 
@@ -132,7 +135,8 @@ function scanAudio(audio: string, vtt: string, src: Source, id: string): Version
     id, kind: 'audio', path: audio, source: src.path, sourceLabel: src.label ?? (kind === 'book' ? '有聲書' : '有聲文章'), category: kind,
     title: cleanTitle(String(side.title ?? basename(base))), author: String(side.author ?? ''), lang: cjkRatio(sample) > 0.5 ? 'zh' : 'en',
     identifier: '', cover, added: Date.parse(side.pubdate_iso ?? '') || Math.floor(statSync(audio).mtimeMs),
-    meta: JSON.stringify({ vtt, duration, cues: cues.length, description: side.description ?? '', kind, sourceRef: side.source ?? null, rawTitle: side.title ?? null }),
+    // 有聲書的上架日是我們自己發佈 podcast 的日子，不是出版日，所以只收有聲文章的
+    meta: JSON.stringify({ tocV: META_V, vtt, duration, cues: cues.length, description: side.description ?? '', kind, sourceRef: side.source ?? null, rawTitle: side.title ?? null, ...(kind === 'article' ? pubFields(parsePubDate(side.pubdate_iso)) : {}) }),
   }
 }
 
@@ -170,7 +174,7 @@ export async function runScan(cfg: Config, db: Dbs) {
         // 音檔的網址版本另外帶音檔自己的大小與修改時間（見規劃第九之八節）
         const id = vid(hash)
         const prev = exists.get(id) as { path: string; meta: string } | undefined
-        if (!prev || prev.path !== j.file || ((j.src.type === 'epub' || j.src.type === 'md') && JSON.parse(prev.meta).tocV !== 2)) {
+        if (!prev || prev.path !== j.file || JSON.parse(prev.meta).tocV !== META_V) {
           let row: VersionRow
           if (j.src.type === 'epub') {
             readEpub = true

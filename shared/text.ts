@@ -117,3 +117,55 @@ export function isSimplified(s: string) {
   }
   return a > 20 && a > b * 2
 }
+
+// 發表／出版日期：保留原本精度（年、年月、年月日）。帶時區的時間換成台北的日期；
+// 沒帶時區的照字面（剪藏的前置欄位本來就是台北時間）。年份早於 1400 或晚於今天＝假日期，丟掉。
+export type PubDate = { date: string; prec: 'day' | 'month' | 'year' }
+const TPE = 8 * 3600e3
+const pad = (n: number) => String(n).padStart(2, '0')
+export function parsePubDate(raw: unknown, now = Date.now()): PubDate | null {
+  if (raw == null || raw === '') return null
+  const m = String(raw).trim().match(/^(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?)?)?$/i)
+  if (!m) return null
+  let y = +m[1]
+  let mo = m[2] ? +m[2] : 0
+  let d = m[3] ? +m[3] : 0
+  if (mo && (mo < 1 || mo > 12)) return null
+  if (d && new Date(Date.UTC(y, mo - 1, d)).getUTCDate() !== d) return null
+  if (d && m[4] && m[7]) {
+    const z = m[7].toUpperCase() === 'Z' ? 0 : (m[7][0] === '-' ? -1 : 1) * (+m[7].slice(1, 3) * 60 + +m[7].slice(-2)) * 60e3
+    const t = new Date(Date.UTC(y, mo - 1, d, +m[4], +m[5], +(m[6] ?? 0)) - z + TPE)
+    ;[y, mo, d] = [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()]
+  }
+  const prec = d ? 'day' : mo ? 'month' : 'year'
+  const date = prec === 'day' ? `${y}-${pad(mo)}-${pad(d)}` : prec === 'month' ? `${y}-${pad(mo)}` : String(y)
+  const today = new Date(now + TPE).toISOString().slice(0, date.length)
+  if (y < 1400 || date > today) return null
+  return { date, prec }
+}
+
+// EPUB 有多個 dc:date：初版日 ＞ 出版日 ＞ 第一個不是假值的
+export function pickPubDate(dates: { value: string; event: string }[], now = Date.now()): PubDate | null {
+  const ok = (d: { value: string }) => parsePubDate(d.value, now)
+  for (const ev of ['original-publication', 'publication']) {
+    const p = dates.filter((d) => d.event.toLowerCase() === ev).map(ok).find(Boolean)
+    if (p) return p
+  }
+  return dates.map(ok).find(Boolean) ?? null
+}
+
+// 書只顯示到年：版本日期常是電子版或再版的日子，不是初版
+export const pubToYear = (p: PubDate): PubDate => ({ date: p.date.slice(0, 4), prec: 'year' })
+// 一個作品要顯示的日期。配了有聲文章（podcast、專欄）就只信音檔的上架日：
+// 那些 EPUB 的 dc:date 是電子書產生的時間。有聲書的音檔日期不採用（掃描時就沒存）。
+type PubMeta = { kind?: string; published?: string; publishedPrec?: PubDate['prec'] } | null | undefined
+export function pubOf(kind: string, m: PubMeta, am: PubMeta): PubDate | null {
+  const own = m?.published ? { date: m.published, prec: m.publishedPrec ?? 'day' } : null
+  if (am?.kind === 'article') {
+    if (am.published) return { date: am.published, prec: am.publishedPrec ?? 'day' }
+    return kind === 'epub' ? null : own
+  }
+  if (!own) return null
+  return kind === 'epub' ? pubToYear(own) : own
+}
+export const pubLabel =(p: { date: string; prec: string }) => (p.prec === 'year' ? `${p.date} 年` : p.date)

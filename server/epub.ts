@@ -243,6 +243,7 @@ export type BookMeta = {
   cover: string | null
   spine: Spine[]
   opfDir: string
+  dates: { value: string; event: string }[]
 }
 
 export async function readMeta(file: string): Promise<BookMeta> {
@@ -294,6 +295,7 @@ export async function readMeta(file: string): Promise<BookMeta> {
     if (entry?.subs?.length) s.subs = entry.subs
   }
   const creator = arr(md.creator).map(text).filter(Boolean).join('、')
+  const dates = arr<unknown>(md.date).map((d) => ({ value: text(d).trim(), event: typeof d === 'object' && d !== null ? String((d as Record<string, unknown>).event ?? '') : '' }))
   return {
     title: text(arr(md.title)[0]).trim(),
     author: creator,
@@ -302,6 +304,7 @@ export async function readMeta(file: string): Promise<BookMeta> {
     cover,
     spine,
     opfDir,
+    dates,
   }
 }
 
