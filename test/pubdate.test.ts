@@ -6,7 +6,7 @@ import { createServer } from 'node:net'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, basename } from 'node:path'
-import { parsePubDate, pickPubDate, pubOf, pubLabel } from '../shared/text.ts'
+import { parsePubDate, pickPubDate, pubOf, pubLabel, pubText } from '../shared/text.ts'
 import { openDbs } from '../server/db.ts'
 import type { Config, Source } from '../server/config.ts'
 import { runScan } from '../server/scan.ts'
@@ -37,6 +37,11 @@ test('parsePubDate 保留精度、換台北日期、丟假日期', () => {
   assert.equal(p('2026-12-19'), null)
   assert.equal(p('2020-13'), null)
   assert.equal(p('2021-02-30'), null)
+  assert.equal(p('2020-00-15'), null)
+  assert.equal(p('2020-01-00'), null)
+  assert.equal(p('2020-00'), null)
+  assert.equal(p('2020-00-00'), null)
+  assert.deepEqual(p('2020-1-5'), { date: '2020-01-05', prec: 'day' })
   assert.equal(p(''), null)
   assert.equal(p(undefined), null)
   assert.equal(p('不明'), null)
@@ -48,6 +53,9 @@ test('parsePubDate 保留精度、換台北日期、丟假日期', () => {
   assert.equal(pickPubDate([], NOW), null)
   assert.equal(pubLabel({ date: '2015', prec: 'year' }), '2015 年')
   assert.equal(pubLabel({ date: '2020-11-22', prec: 'day' }), '2020-11-22')
+  assert.equal(pubText({ date: '2015', prec: 'year' }), '出版 2015 年')
+  assert.equal(pubText({ date: '2025-06-02', prec: 'day' }), '發表 2025-06-02')
+  assert.equal(pubText({ date: '2024-06', prec: 'month' }), '發表 2024-06')
 })
 
 test('pubOf：書到年、有聲文章音檔優先、有聲書音檔不補', () => {

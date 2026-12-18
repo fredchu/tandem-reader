@@ -130,8 +130,9 @@ export function parsePubDate(raw: unknown, now = Date.now()): PubDate | null {
   let y = +m[1]
   let mo = m[2] ? +m[2] : 0
   let d = m[3] ? +m[3] : 0
-  if (mo && (mo < 1 || mo > 12)) return null
-  if (d && new Date(Date.UTC(y, mo - 1, d)).getUTCDate() !== d) return null
+  // 有寫月、日就要合法：00 月、00 日不算「沒寫」
+  if (m[2] && (mo < 1 || mo > 12)) return null
+  if (m[3] && (d < 1 || new Date(Date.UTC(y, mo - 1, d)).getUTCDate() !== d)) return null
   if (d && m[4] && m[7]) {
     const z = m[7].toUpperCase() === 'Z' ? 0 : (m[7][0] === '-' ? -1 : 1) * (+m[7].slice(1, 3) * 60 + +m[7].slice(-2)) * 60e3
     const t = new Date(Date.UTC(y, mo - 1, d, +m[4], +m[5], +(m[6] ?? 0)) - z + TPE)
@@ -169,4 +170,6 @@ export function pubOf(kind: string, m: PubMeta, am: PubMeta, full = false): PubD
   if (!own) return null
   return kind === 'epub' && !full ? pubToYear(own) : own
 }
-export const pubLabel =(p: { date: string; prec: string }) => (p.prec === 'year' ? `${p.date} 年` : p.date)
+export const pubLabel = (p: { date: string; prec: string }) => (p.prec === 'year' ? `${p.date} 年` : p.date)
+// 閱讀頁那行：只到年＝書的出版年，到月日＝發表日。看精度不看 kind（分享的 podcast 電子書 kind 是 epub）
+export const pubText = (p: { date: string; prec: string }) => `${p.prec === 'year' ? '出版' : '發表'} ${pubLabel(p)}`
