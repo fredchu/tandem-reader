@@ -70,8 +70,14 @@ export type ShareView = ShareOptions & {
   code: string
   item: string | null
   title: string | null
+  author: string | null
   url: string
   created: number
+}
+
+// 分享時附在網址前的文字，照預覽標題規則「標題｜作者」（沒作者或標題已含作者就不加）
+export function shareText(title: string, author?: string | null) {
+  return author && !title.includes(author) ? `${title}｜${author}` : title
 }
 
 export async function sharingEnabled() {

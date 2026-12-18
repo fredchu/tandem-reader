@@ -576,7 +576,8 @@ app.use('/api/share/*', async (c, next) => cfg.publicBase ? next() : c.json({ er
 app.use('/api/shares', async (c, next) => cfg.publicBase ? next() : c.json({ error: 'not found' }, 404))
 app.use('/api/shares/*', async (c, next) => cfg.publicBase ? next() : c.json({ error: 'not found' }, 404))
 function shareView(s: Share, latest = latestItem(db, s.item)) {
-  return { code: s.code, item: latest, title: latest ? getVer(latest)?.title ?? null : null, marks: s.marks, notes: s.notes, s2t: s.s2t, url: `${cfg.publicBase}/s/${s.code}`, created: s.created }
+  const ver = latest ? getVer(latest) : undefined
+  return { code: s.code, item: latest, title: ver?.title ?? null, author: ver?.author || null, marks: s.marks, notes: s.notes, s2t: s.s2t, url: `${cfg.publicBase}/s/${s.code}`, created: s.created }
 }
 app.get('/api/share/:id', (c) => {
   const s = shareFor(db, c.get('user'), c.req.param('id'))

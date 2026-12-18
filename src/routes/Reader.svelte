@@ -2,7 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte'
   import { Book, getS2T, convertTree, type Item, type Mark } from '../reader/engine'
   import { getJson, pickPos as newest, cachedJson, send, savePos, localPos, beacon, flush, conn, plainError, type Pos } from '../lib/api'
-  import { sharingEnabled, getShare, putShare, deleteShare, type ShareView } from '../lib/api'
+  import { sharingEnabled, getShare, putShare, deleteShare, shareText, type ShareView } from '../lib/api'
   import { native, nativeOwns, matches, loadFor } from '../reader/native'
   import { browser, subscribePlayer, player, now, toast, go } from '../lib/session.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
@@ -990,14 +990,14 @@
   const nativeShare = window.webkit?.messageHandlers?.tandemShare
   function openShareSheet(url: string, button: HTMLElement) {
     if (!item || !nativeShare) return
-    const text = item.author && !item.title.includes(item.author) ? `${item.title}｜${item.author}` : item.title
+    const text = shareText(item.title, item.author)
     const r = button.getBoundingClientRect()
     nativeShare.postMessage({ text, url, x: r.x, y: r.y, w: r.width, h: r.height })
   }
 
   async function copyShare(url: string) {
     try {
-      await navigator.clipboard.writeText(url)
+      await navigator.clipboard.writeText(item ? `${shareText(item.title, item.author)}\n${url}` : url)
       toast('已複製')
     } catch {
       toast('無法複製，請手動選取網址')

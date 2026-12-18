@@ -2,7 +2,7 @@
   import { currentScriptPath } from '../../shared/build-id'
   import { native } from '../reader/native'
   import { onMount } from 'svelte'
-  import { getJson, send, sharingEnabled, listShares, deleteShare, type ShareView } from '../lib/api'
+  import { getJson, send, sharingEnabled, listShares, deleteShare, shareText, type ShareView } from '../lib/api'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { savedList, removeItem, storageInfo, type Saved } from '../lib/offline'
   import { go, toast } from '../lib/session.svelte'
@@ -59,9 +59,9 @@
       closing = null
     }
   }
-  async function copyShare(url: string) {
+  async function copyShare(share: ShareView) {
     try {
-      await navigator.clipboard.writeText(url)
+      await navigator.clipboard.writeText(share.title ? `${shareText(share.title, share.author)}\n${share.url}` : share.url)
       toast('已複製')
     } catch {
       toast('無法複製網址')
@@ -142,7 +142,7 @@
           <span>{share.title ?? '文章已不在書庫'}
             <small>{share.marks ? (share.notes ? '帶劃線、帶備註' : '帶劃線') : '只有文章'}</small>
           </span>
-          <button class="btn" onclick={() => copyShare(share.url)}>複製網址</button>
+          <button class="btn" onclick={() => copyShare(share)}>複製網址</button>
           <button class="btn" disabled={closing !== null} onclick={() => closeShare(share.code)}>關掉</button>
         </div>
       {/each}
