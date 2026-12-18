@@ -1,6 +1,6 @@
 # Changelog ／ 更新紀錄
 
-## Unreleased
+## 0.11.0 - 2026-12-18
 
 ### Features ／ 功能
 - Publication dates: shelf cards (list and cover wall), the reader's table of contents and shared pages show when an article was published (`2020-11-22`) or the year an ebook came out (`2015 年`). Articles use `published_at`/`published` in front matter; audio articles use the sidecar's `pubdate_iso`; ebooks use the OPF `dc:date` (original publication first, then publication, then the first valid one), shown to the year only. Items paired with an audio article (podcast or column episodes) use the audio's date. Obviously fake dates (before 1400 or in the future) are dropped; nothing is shown when there is no date. The date an item was added, catalog numbers, the default order and `tandem new` are unchanged.

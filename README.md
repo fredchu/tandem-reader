@@ -14,6 +14,8 @@ Read an ebook and listen to its audiobook at the same time. Tandem shows the boo
   **離線優先**：主畫面 app 一打開就先顯示手機裡已有的（上次的書櫃、正在讀的書、畫線），伺服器回應後再換成最新的。最近打開的 10 篇文章或書會自動留在手機（文字與圖片，不含聲音）；按「存下來」可以連聲音整本帶走（Safari 要求的分段讀音檔也處理好了）。
 - **Highlights and notes**, per user. **畫線與備註**，每個人分開。
 - **Ratings** — optional average ratings from Hardcover on the shelf (see [Book ratings](#book-ratings--書的評分)).
+
+- **Publication dates** — the shelf and the table of contents show when an article was published or the year an ebook came out (front matter, audio sidecar, or OPF `dc:date`); the shelf can be sorted by it. **發表／出版日期**：書櫃與目錄顯示文章發表日、電子書出版年，書櫃可照發表日排。
   **評分**：可選擇在書櫃顯示 Hardcover 的平均評分（見下方〈書的評分〉）。
 - **Layouts** — vertical Chinese (vertical-rl) with clean page turns, two-column paging on wide screens, single-column paging on phones (never cuts a line in half, and text selection works on iPhone), scrolling everywhere else.
   **版面**：中文直排（翻頁不切半行）、寬螢幕雙欄左右翻、手機單欄翻頁（不切半行，iPhone 也能正常選字）、其他上下捲。
