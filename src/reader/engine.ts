@@ -236,7 +236,8 @@ export class Book {
     const line = this.charBox(off)
     const asked = this.charBox(middle)
     if (!line) return i
-    const at = asked && asked.top < line.bottom && asked.bottom > line.top ? middle : off
+    // 問到的字藏起來（中英對照只顯示一種）時量不到大小，不算在那一行
+    const at = asked && asked.height && asked.top < line.bottom && asked.bottom > line.top ? middle : off
     const k = offsetAt(this.aix, this.ix.nodes[this.ix.ni[at]], this.ix.off[at])
     const now = this.spans[i - this.cueFrom]
     if (at === middle && now && now[0] <= k && now[1] > k) return i
@@ -368,16 +369,25 @@ export class Book {
       }
       return shown(lo).k
     }
-    if (this.flow !== 'y' || !off) return off
-    // 上下捲動：問到的字在那一點下面，就往回找那一行的第一個字
+    if (this.flow !== 'y') return off
+    // 上下捲動：問到的字在那一點下面，就往回找那一行的第一個字。
+    // 中英對照只顯示一種時，藏起來的字量不到大小（高度 0、位置 0），要跳過，不然會被當成在那一點上面
     const { y } = this.readPoint()
-    if ((this.charBox(off)?.top ?? Infinity) <= y) return off
-    const on = (k: number) => {
+    const seen = (k: number) => {
       const b = this.charBox(k)
-      return !!b && b.top <= y && b.bottom > y
+      return b && b.height ? b : null
     }
     let k = off
-    while (k && on(k - 1)) k--
+    while (k < this.ix.T.length - 1 && !seen(k)) k++
+    const b = seen(k)
+    if (!b) return off
+    if (b.top <= y) return k
+    for (let j = k - 1; j >= 0; j--) {
+      const p = seen(j)
+      if (!p) continue
+      if (p.top > y || p.bottom <= y) break
+      k = j
+    }
     return k
   }
 
