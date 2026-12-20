@@ -587,9 +587,13 @@ app.get('/api/share/:id', (c) => {
 app.put('/api/share/:id', async (c) => {
   const b = await c.req.json().catch(() => null)
   if (!b || typeof b !== 'object') return c.json({ error: 'bad json' }, 400)
+  if ('code' in b && (typeof b.code !== 'string' || b.code === '')) return c.json({ error: 'bad code' }, 400)
   try {
-    return c.json(shareView(putShare(db, c.get('user'), c.req.param('id'), { marks: Boolean(b.marks), notes: Boolean(b.notes), s2t: Boolean(b.s2t) })))
+    return c.json(shareView(putShare(db, c.get('user'), c.req.param('id'), {
+      code: b.code, marks: Boolean(b.marks), notes: Boolean(b.notes), s2t: Boolean(b.s2t),
+    })))
   } catch (e) {
+    if (e instanceof ShareError && e.code === 'gone') return c.json({ error: 'gone' }, 409)
     if (e instanceof ShareError) return e.code === 'not-text' ? c.json({ error: 'not-text' }, 400) : c.json({ error: 'not found' }, 404)
     throw e
   }

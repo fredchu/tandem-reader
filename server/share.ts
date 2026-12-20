@@ -7,8 +7,8 @@ export type Share = {
 }
 
 export class ShareError extends Error {
-  code: 'not-found' | 'not-text'
-  constructor(code: 'not-found' | 'not-text') {
+  code: 'not-found' | 'not-text' | 'gone'
+  constructor(code: ShareError['code']) {
     super(code)
     this.code = code
   }
@@ -44,16 +44,18 @@ export function shareFor(db: Dbs, user: string, item: string): Share | null {
   return userShares(db, user).find(s => latestItem(db, s.item) === latest) ?? null
 }
 
-export function putShare(db: Dbs, user: string, item: string, o: { marks: boolean; notes: boolean; s2t: boolean }): Share {
+export function putShare(db: Dbs, user: string, item: string, o: { marks: boolean; notes: boolean; s2t: boolean; code?: string }): Share {
   return db.user.transaction(() => {
     const latest = latestItem(db, item)
-    if (!latest) throw new ShareError('not-found')
+    if (!latest) throw new ShareError(o.code === undefined ? 'not-found' : 'gone')
     const version = db.catalog.prepare('select kind from versions where id = ?').get(latest) as { kind: string } | undefined
-    if (!version) throw new ShareError('not-found')
+    if (!version) throw new ShareError(o.code === undefined ? 'not-found' : 'gone')
     // 有文字的才能分享（文章、電子書）；純音檔沒有字可給
-    if (version.kind !== 'md' && version.kind !== 'epub') throw new ShareError('not-text')
+    if (version.kind !== 'md' && version.kind !== 'epub') throw new ShareError(o.code === undefined ? 'not-text' : 'gone')
 
     const existing = shareFor(db, user, latest)
+    // 帶代號只更新這一筆，停止或重新分享後的舊請求不能開新分享。
+    if (o.code !== undefined && existing?.code !== o.code) throw new ShareError('gone')
     const { marks, notes, s2t } = o
     if (existing) {
       db.user.prepare('update shares set marks = ?, notes = ?, s2t = ? where code = ?')

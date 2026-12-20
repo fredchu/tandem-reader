@@ -38,6 +38,27 @@ test('updates options without changing the code; only the owner can revoke it', 
   assert.notEqual(putShare(db, 'me', 'md1', options).code, code)
 })
 
+test('conditional updates require the current share for this owner and item', t => {
+  const db = setup(t)
+  const owner = putShare(db, 'me', 'md1', options)
+  const other = putShare(db, 'other', 'md1', options)
+  const update = (item: string, code: string) => putShare(db, 'me', item, { ...options, notes: true, code })
+  const gone = (e: unknown) => e instanceof ShareError && e.code === 'gone'
+  assert.throws(() => update('ep1', owner.code), gone)
+  assert.throws(() => update('missing', owner.code), gone)
+  assert.throws(() => update('md1', other.code), gone)
+  assert.deepEqual(shareByCode(db, other.code), other)
+  assert.deepEqual(shareByCode(db, owner.code), owner)
+  assert.equal(shareFor(db, 'me', 'ep1'), null)
+  assert.deepEqual(update('md1', owner.code), { ...owner, notes: true })
+  deleteShare(db, 'me', owner.code)
+  assert.throws(() => update('md1', owner.code), gone)
+  assert.equal(shareFor(db, 'me', 'md1'), null)
+  const reopened = putShare(db, 'me', 'md1', options)
+  assert.throws(() => update('md1', owner.code), gone)
+  assert.deepEqual(shareFor(db, 'me', 'md1'), reopened)
+})
+
 test('rejects non-articles and missing versions', t => {
   const db = setup(t)
   for (const [id, code] of [['missing', 'not-found']]) {
@@ -52,6 +73,8 @@ test('follows successors without duplicating shares and retains missing articles
     delete from versions where id = 'md1'`)
   db.user.exec("insert into successors values ('md1','md2')")
   assert.deepEqual(shareFor(db, 'me', 'md2'), first)
+  assert.equal(putShare(db, 'me', 'md2', { ...options, code: first.code, notes: true }).code, first.code)
+  assert.equal(shareFor(db, 'me', 'md1')?.notes, true)
   const updated = putShare(db, 'me', 'md2', { ...options, marks: false, s2t: true })
   assert.equal(updated.code, first.code)
   assert.deepEqual(listShares(db, 'me'), [{ ...first, marks: false, s2t: true, latest: 'md2', title: '新版' }])

@@ -109,6 +109,42 @@ async function start(t: any, yaml: (dirs: { articles: string; books: string; ima
 
 const anon = {} as Record<string, string>
 
+test('PUT share with a code never creates or replaces a share', async t => {
+  const s = await start(t, ({ articles }) => `users:
+  a@example.com: me
+  b@example.com: other
+publicBase: https://share.example
+sources:
+  - { type: md, path: ${articles} }
+`)
+  const { md } = await s.scanned()
+  const path = '/api/share/' + md
+  const gone = async (code: string, headers = LOGIN) => {
+    const r = await s.send(path, 'PUT', { code, notes: true }, headers)
+    assert.equal(r.status, 409)
+    assert.deepEqual(await r.json(), { error: 'gone' })
+  }
+  for (const code of [null, '', false, 0, [], {}]) {
+    assert.equal((await s.send(path, 'PUT', { code })).status, 400)
+  }
+  await gone('unknown')
+  assert.deepEqual(await s.api('/api/shares'), [])
+  const first = await s.api(path, 'PUT', { marks: true })
+  await gone(first.code, { 'Tailscale-User-Login': 'b@example.com' })
+  await gone('wrong')
+  assert.deepEqual(await s.api(path), first)
+  const changed = await s.api(path, 'PUT', { code: first.code, notes: true, s2t: true })
+  assert.deepEqual(changed, { ...first, marks: false, notes: true, s2t: true })
+  assert.deepEqual(await s.api(path), changed)
+  await s.api('/api/shares/' + first.code, 'DELETE')
+  await gone(first.code)
+  assert.deepEqual(await s.api('/api/shares'), [])
+  const next = await s.api(path, 'PUT', {})
+  assert.notEqual(next.code, first.code)
+  await gone(first.code)
+  assert.deepEqual(await s.api(path), next)
+})
+
 test('share routes: gate, toggles, headers, images, unresolved marks, close and reopen', async (t) => {
   const s = await start(t, ({ articles, books, images }) => `users:
   a@example.com: me
