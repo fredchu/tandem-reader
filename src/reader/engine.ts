@@ -222,9 +222,28 @@ export class Book {
     if (!this.spans.length) return -1
     const pt = this.readPoint()
     const i = this.cueAtPoint(pt.x, pt.y)
-    if (i >= 0) return i
+    if (i >= 0) return this.topLineCue(i)
     // 取樣點落在內文外（例如捲到章尾）：用捲動比例決定是章首還是章尾那段
     return this.frac > 0.5 ? this.cueTo - 1 : this.cueFrom
+  }
+  // 那一點問到的句子不在最上面那一行（短行），改用那一行的第一個字找；
+  // 那個字不唸（小標題）時，上面找到的是前一句，改成下面第一句。中間有對不上原文的句子就從它開始，不跳過
+  private topLineCue(i: number) {
+    if (!this.ix || !this.aix || (this.flow !== 'y' && this.flow !== 'page')) return i
+    const middle = this.askedOff()
+    if (middle < 0) return i
+    const off = this.topLine(middle)
+    const line = this.charBox(off)
+    const asked = this.charBox(middle)
+    if (!line) return i
+    const at = asked && asked.top < line.bottom && asked.bottom > line.top ? middle : off
+    const k = offsetAt(this.aix, this.ix.nodes[this.ix.ni[at]], this.ix.off[at])
+    const now = this.spans[i - this.cueFrom]
+    if (at === middle && now && now[0] <= k && now[1] > k) return i
+    let j = this.spans.findIndex((s) => s && s[1] > k)
+    if (j < 0) return i
+    if (this.spans[j]![0] > k) while (j && !this.spans[j - 1]) j--
+    return this.cueFrom + j
   }
 
   // 本章捲到幾成（0～1），三種方向都通用
@@ -301,14 +320,65 @@ export class Book {
     return offsetAt(this.ix, el, 0)
   }
 
+  // 讀到的地方是第幾個字：最上面那一行。
+  // 只問那一點的話，最上面是短行（段尾、小標題）時，那一點落在空白處，會答成下一段
   topPos() {
     if (!this.ix) return { off: 0, ctx: '', frac: 0 }
     const frac = this.frac
+    const asked = this.askedOff()
+    if (asked < 0) return { off: Math.round(frac * this.ix.T.length), ctx: '', frac }
+    const off = this.topLine(asked)
+    return { off, ctx: ctxAt(this.ix, off), frac }
+  }
+  // 讀的那一點問到第幾個字（沒有就 -1）
+  private askedOff() {
     const pt = this.readPoint()
     const p = caretAt(pt.x, pt.y)
-    if (!p || !this.root.contains(p.node)) return { off: Math.round(frac * this.ix.T.length), ctx: '', frac }
-    const off = offsetAt(this.ix, p.node, p.offset)
-    return { off, ctx: ctxAt(this.ix, off), frac }
+    if (!this.ix || !p || !this.root.contains(p.node)) return -1
+    return offsetAt(this.ix, p.node, p.offset)
+  }
+  private charBox(k: number) {
+    return this.ix ? rangeOf(this.ix, k, k + 1)?.getBoundingClientRect() ?? null : null
+  }
+  // 問到的字不在最上面那一行時，改成那一行的第一個字
+  private topLine(off: number) {
+    if (!this.ix || !this.ix.T.length) return off
+    if (this.flow === 'page') {
+      // 單欄翻頁：遮罩以下第一個看得到的字（雙語只看一種時，另一種量不到，跳過）
+      const clip = this.root.style.clipPath
+      if (!clip) return off
+      const { T, nodes, ni, off: at } = this.ix
+      const top = this.root.getBoundingClientRect().top + Number(/ (-?[\d.]+)px/.exec(clip)?.[1] ?? 0) - 1.5
+      const r = document.createRange()
+      const shown = (k: number) => {
+        for (; k < T.length; k++) {
+          r.setStart(nodes[ni[k]], at[k])
+          r.setEnd(nodes[ni[k]], at[k] + 1)
+          const box = r.getBoundingClientRect()
+          if (box.height) return { k, y: box.top }
+        }
+        return { k: T.length - 1, y: Infinity }
+      }
+      let lo = 0
+      let hi = T.length
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1
+        if (shown(mid).y >= top) hi = mid
+        else lo = mid + 1
+      }
+      return shown(lo).k
+    }
+    if (this.flow !== 'y' || !off) return off
+    // 上下捲動：問到的字在那一點下面，就往回找那一行的第一個字
+    const { y } = this.readPoint()
+    if ((this.charBox(off)?.top ?? Infinity) <= y) return off
+    const on = (k: number) => {
+      const b = this.charBox(k)
+      return !!b && b.top <= y && b.bottom > y
+    }
+    let k = off
+    while (k && on(k - 1)) k--
+    return k
   }
 
   // 翻一頁（d＝+1 往後、-1 往前）
