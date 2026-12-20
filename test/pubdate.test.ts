@@ -274,6 +274,9 @@ test('書櫃、單本、訪客單本都帶同一個日期', async (t) => {
   assert.equal(by('書-podcast').pubSort, '2025-06-02')
   assert.equal(by('書-none').pubSort, null)
   assert.equal(by('書-audiobookNoDate').pubSort, null)
+  // 沒發表日的文章（剪藏的推文）照加入日排，畫面上不冒充發表日
+  assert.equal(by('文-created').pubSort, '2026-01-05')
+  assert.equal(by('文-created').published, null)
   const podcast = by('書-podcast')
   assert.deepEqual((await api(`/api/item/${podcast.id}`)).published, { date: '2025-06-02', prec: 'day' })
   assert.deepEqual((await api(`/api/item/${by('書-day').id}`)).published, { date: '2015', prec: 'year' })

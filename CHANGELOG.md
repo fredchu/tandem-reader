@@ -1,5 +1,11 @@
 # Changelog ／ 更新紀錄
 
+## Unreleased ／ 未發布
+
+### Fixes ／ 修正
+- Sorting by publication date no longer buries articles that have no publication date (such as clipped posts): they are placed by the date they were added. Undated books still come last, and the added date is never shown as a publication date.
+  照發表日排時，沒有發表日的文章（例如剪藏的推文）不再沉到最底，改照加入日排。沒有日期的書仍排最後；加入日不會被當成發表日顯示。
+
 ## 0.11.0 - 2026-12-18
 
 ### Features ／ 功能

@@ -13,7 +13,7 @@ import { updateRatings } from './ratings.ts'
 import { projectedMarks } from './marks.ts'
 import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
 import { readMd, renderMd, imgFile, imageMap } from './md.ts'
-import { parseVtt, pubOf } from '../shared/text.ts'
+import { parsePubDate, parseVtt, pubOf } from '../shared/text.ts'
 import { deleteShare, latestItem, listShares, putShare, shareByCode, ShareError, shareFor, type Share } from './share.ts'
 import { guestArticle, notFoundPage, s2t, shareImages } from './share-page.ts'
 import { GUEST_CSP, ROBOTS, describe, epubChapter, firstImage, guardCss, guestBookHtml, guestItem, guestMarks, guestPage, mdChapter, previewChapter, safeBookPath, type GuestChapter } from './guest.ts'
@@ -197,7 +197,8 @@ app.get('/api/library', (c) => {
       progress: p ? { ch: p.pos.ch ?? 0, all: p.pos.all ?? null, at: p.at } : null, simplified: !!m.simplified,
       rating: ratings.get(r.id) ?? null, published: pubOf(r.kind, m, am),
       // 照發表日排序用的完整日期（書顯示只到年，排序照月日）
-      pubSort: pubOf(r.kind, m, am, true)?.date ?? null,
+      // 文章沒有發表日（例如剪藏的推文）就用加入日，不然會沉到最底；書照舊排最後
+      pubSort: (pubOf(r.kind, m, am, true) ?? (r.kind === 'md' ? parsePubDate(new Date(r.added).toISOString()) : null))?.date ?? null,
     })
   }
   const nos = catNos(items)
