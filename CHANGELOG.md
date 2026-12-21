@@ -5,6 +5,12 @@
 ### Fixes ／ 修正
 - Sorting by publication date no longer buries articles that have no publication date (such as clipped posts): they are placed by the date they were added. Undated books still come last, and the added date is never shown as a publication date.
   照發表日排時，沒有發表日的文章（例如剪藏的推文）不再沉到最底，改照加入日排。沒有日期的書仍排最後；加入日不會被當成發表日顯示。
+- Sharing settings can name the existing share code. A delayed request for a share that has since been turned off or replaced now gets `409` instead of publishing the item again.
+  分享設定可以指定現有的分享代號。已經關掉或換過的分享，晚到的舊請求會收到 `409`，不會再把文章公開一次。
+- When the top of the screen is a short line (the end of a paragraph or a heading), the reading position and the audio sentence are saved at that line instead of the next paragraph, and reopening no longer slides down after the layout settles. Applies to scrolling and single-column paging; the saved format is unchanged, so existing positions still open.
+  畫面最上面是短行（段尾或小標題）時，閱讀進度和聲音句子記在那一行，不再記成下一段；重開排好版後也不會再往下滑。上下捲動與單欄翻頁都適用；存的格式不變，舊進度照樣能開。
+- Bilingual articles showing only one language no longer save the position on the hidden language when scrolling, which made reopening jump far back.
+  中英對照只顯示一種語言時，上下捲動不再把進度存到藏起來的那種語言，重開不會再跳很遠。
 
 ## 0.11.0 - 2026-12-18
 
