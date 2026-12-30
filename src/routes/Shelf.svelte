@@ -5,6 +5,8 @@
   import { savedList, recentList } from '../lib/offline'
   import { player, now, go } from '../lib/session.svelte'
   import Icon from '../ui/Icon.svelte'
+  import Unfull from '../ui/Unfull.svelte'
+  import { screen, toggleFull } from '../lib/fullscreen.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { pubLabel } from '../../shared/text'
 
@@ -150,6 +152,14 @@
     prefs.shelfView = prefs.shelfView === 'grid' ? 'list' : 'grid'
     savePrefs()
   }
+  const full = $derived(screen.real || screen.fake)
+  function onKey(e: KeyboardEvent) {
+    if ((e.target as HTMLElement).closest('input,textarea')) return
+    if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) toggleFull()
+    else if (e.key === 'Escape' && screen.fake) toggleFull()
+    else return
+    e.preventDefault()
+  }
   const pct = (it: Entry) => Math.round((it.progress?.all ?? 0) * 100)
   const ago = (t: number) => {
     const d = (Date.now() - t) / 60000
@@ -170,7 +180,11 @@
   </span>
 {/snippet}
 
-<div class="shelf">
+<svelte:window onkeydown={onKey} />
+
+<Unfull />
+
+<div class="shelf" class:fake={screen.fake}>
   <header class="top">
     <div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="bar">
@@ -180,6 +194,7 @@
       </button>
       <button onclick={() => go('/pairs')} aria-label="配對有聲書"><Icon name="pair" /></button>
       <button onclick={() => go('/settings')} aria-label="設定"><Icon name="gear" /></button>
+      <button onclick={toggleFull} aria-pressed={full} aria-label={full ? '離開全螢幕' : '全螢幕'} title={full ? '離開全螢幕（F）' : '全螢幕（F）'}><Icon name={full ? 'min' : 'max'} /></button>
     </div>
     <div class="find">
       <label class="search">
@@ -312,6 +327,19 @@
     z-index: 5;
     background: var(--tape);
     padding: calc(var(--safe-t) + 16px) 16px 0;
+  }
+  .shelf.fake .top {
+    display: none;
+  }
+  /* 頂端列收起後，留一條底色墊在時鐘下面，書名捲過去才不會跟時鐘疊在一起 */
+  .shelf.fake::before {
+    content: '';
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: block;
+    height: var(--safe-t);
+    background: var(--tape);
   }
   .stripes {
     position: absolute;

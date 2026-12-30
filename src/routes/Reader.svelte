@@ -9,6 +9,8 @@
   import { catNo, stripes, fmtTime } from '../lib/catno'
   import { openNativeItem, clearing, changed, deleting, newer, unavailable, isSaved, audioProgress, saveItem, removeItem, keepRecent, cacheMarks, marksUrl } from '../lib/offline'
   import Icon from '../ui/Icon.svelte'
+  import Unfull from '../ui/Unfull.svelte'
+  import { screen, toggleFull } from '../lib/fullscreen.svelte'
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
   import { guestCode } from '../lib/guest'
@@ -92,20 +94,8 @@
   let wideScreen = $state(matchMedia('(min-width: 1080px)').matches)
   // 側欄固定在右邊＝寬螢幕而且沒收起來；收起來時目錄改成跟手機一樣從下面拉出來
   const wide = $derived(wideScreen && prefs.sidebar)
-  // 電腦和 Android 用瀏覽器全螢幕；iPhone 不支援（fullscreenEnabled 為 false），
-  // 改成假全螢幕：收起頂端列和底部按鈕，內文蓋滿畫面，右上角留一顆退出鈕（跟片架站一樣）
-  const realFull = !!document.fullscreenEnabled
-  let fake = $state(false)
-  let real = $state(!!document.fullscreenElement)
-  const full = $derived(realFull ? real : fake)
-  const syncFull = () => (real = !!document.fullscreenElement)
-  document.addEventListener('fullscreenchange', syncFull)
-  $effect(() => () => document.removeEventListener('fullscreenchange', syncFull))
-  function toggleFull() {
-    if (!realFull) fake = !fake
-    else if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
-    else document.documentElement.requestFullscreen().catch(() => undefined)
-  }
+  const fake = $derived(screen.fake)
+  const full = $derived(screen.real || screen.fake)
   function toggleSidebar() {
     prefs.sidebar = !prefs.sidebar
     // 在固定側欄點過分頁（目錄／畫線／顯示）時 sheet 有值；不清掉的話，收起側欄後它會變成從下面拉出來
@@ -1212,7 +1202,7 @@
     } else if (!guest && e.key === 'ArrowRight' && e.shiftKey) jump(30)
     else if (!guest && e.key === 'ArrowLeft' && e.shiftKey) jump(-15)
     else if ((e.key === 'f' || e.key === 'F') && !e.metaKey && !e.ctrlKey) toggleFull()
-    else if (e.key === 'Escape' && fake) fake = false
+    else if (e.key === 'Escape' && fake) toggleFull()
     // 左右鍵在每種版面都能翻頁；直排是由右往左翻，所以左鍵是下一頁
     else if (e.key === 'PageDown' || e.key === (flow === 'vrl' ? 'ArrowLeft' : 'ArrowRight') || (flow === 'page' && (e.key === 'ArrowDown' || e.key === ' '))) page(1)
     else if (e.key === 'PageUp' || e.key === (flow === 'vrl' ? 'ArrowRight' : 'ArrowLeft') || (flow === 'page' && e.key === 'ArrowUp')) page(-1)
@@ -1224,9 +1214,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-{#if fake}
-  <button class="unfull" onclick={toggleFull} aria-label="離開全螢幕" title="離開全螢幕"><Icon name="min" size={18} /></button>
-{/if}
+<Unfull />
 
 <div
   class="deckapp"
@@ -1652,21 +1640,6 @@
   }
   .deckapp.fake .spine {
     display: none;
-  }
-  .unfull {
-    position: fixed;
-    z-index: 30;
-    top: calc(var(--safe-t) + 8px);
-    right: calc(var(--safe-r) + 8px);
-    width: 36px;
-    height: 36px;
-    display: grid;
-    place-items: center;
-    border: 0;
-    border-radius: 0;
-    background: var(--tape);
-    color: #fff;
-    opacity: 0.55;
   }
   .spine,
   .card,
