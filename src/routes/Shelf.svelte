@@ -6,6 +6,7 @@
   import { player, now, go } from '../lib/session.svelte'
   import Icon from '../ui/Icon.svelte'
   import Unfull from '../ui/Unfull.svelte'
+  import Refresh from '../ui/Refresh.svelte'
   import { screen, toggleFull } from '../lib/fullscreen.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { pubLabel } from '../../shared/text'
@@ -189,6 +190,7 @@
     <div class="stripes" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="bar">
       <h1><span class="zh">並讀</span><span class="en cond">TANDEM</span></h1>
+      <Refresh />
       <button onclick={toggleView} aria-label={prefs.shelfView === 'grid' ? '改成清單' : '改成封面牆'} title={prefs.shelfView === 'grid' ? '改成清單' : '改成封面牆'}>
         <Icon name={prefs.shelfView === 'grid' ? 'list' : 'grid'} />
       </button>
@@ -363,6 +365,7 @@
   }
   .bar {
     display: flex;
+    color: var(--tape-ink);
     align-items: center;
     gap: 6px;
   }
@@ -375,12 +378,14 @@
   }
   h1 {
     flex: 1;
+    color: #fff;
     margin: 0;
     display: flex;
     align-items: baseline;
     gap: 10px;
   }
   .zh {
+    white-space: nowrap;
     font-size: 24px;
     font-weight: 700;
     letter-spacing: 0.06em;
@@ -390,6 +395,12 @@
     font-weight: 700;
     letter-spacing: 0.3em;
     color: var(--tape-dim);
+  }
+  /* 手機放不下五顆鍵加英文名：收起英文名 */
+  @media (max-width: 480px) {
+    .en {
+      display: none;
+    }
   }
   .find {
     display: flex;

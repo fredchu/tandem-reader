@@ -48,6 +48,19 @@ export async function applyUpdate(): Promise<boolean> {
   return true
 }
 
+// 重新整理鍵：裝成 app 沒有瀏覽器的重新整理。有新版就連程式一起換。
+// 回傳 false＝連不上伺服器，留在原畫面
+export async function refreshPage(): Promise<boolean> {
+  const state = await Promise.race([
+    checkUpdate(),
+    new Promise<'offline'>((resolve) => setTimeout(() => resolve('offline'), 8000)),
+  ])
+  if (state === 'offline') return false
+  if (state === 'new') await applyUpdate()
+  location.reload()
+  return true
+}
+
 export function prepareShell(): Promise<boolean> {
   const worker = navigator.serviceWorker?.controller
   if (!worker) return Promise.resolve(false)

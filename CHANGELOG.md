@@ -5,6 +5,8 @@
 ### Features ／ 功能
 - The shelf has a fullscreen button too (or press F). Fullscreen now carries over between the shelf and the reader. On iPhone, where there is no browser fullscreen, it hides the shelf's top bar and leaves a small exit button in the top-right corner.
   書櫃也有全螢幕按鈕（電腦也可以按 F）。在書櫃和閱讀頁之間切換時，全螢幕會保持。iPhone 不支援瀏覽器全螢幕，改成收起書櫃的頂端列，右上角留一顆小鈕可以退出。
+- The shelf and the reader have a refresh button, for installed web apps that have no browser reload. It also picks up a new version if there is one, and stays put with a message when the server can't be reached.
+  書櫃和閱讀頁都有重新整理鍵，給裝成 app、沒有瀏覽器重新整理可按的人用。有新版會一起換；連不上伺服器時留在原畫面並提示。
 
 ### Fixes ／ 修正
 - Sorting by publication date no longer buries articles that have no publication date (such as clipped posts): they are placed by the date they were added. Undated books still come last, and the added date is never shown as a publication date.

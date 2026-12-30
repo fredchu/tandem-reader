@@ -10,6 +10,7 @@
   import { openNativeItem, clearing, changed, deleting, newer, unavailable, isSaved, audioProgress, saveItem, removeItem, keepRecent, cacheMarks, marksUrl } from '../lib/offline'
   import Icon from '../ui/Icon.svelte'
   import Unfull from '../ui/Unfull.svelte'
+  import Refresh from '../ui/Refresh.svelte'
   import { screen, toggleFull } from '../lib/fullscreen.svelte'
   import Reels from '../ui/Reels.svelte'
   import ViewPanel from '../ui/ViewPanel.svelte'
@@ -1240,6 +1241,7 @@
       <button class="ttl" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="打開目錄">{item?.title ?? (err ? '打不開' : '載入中')}</button>
       <span class="side cond" title={`${side} 面＝${sideText}（過了一半翻到 B 面）`} aria-label={`${side} 面，${sideText}`}>{side} 面</span>
       <span class="tools">
+        {#if !guest}<Refresh size={19} />{/if}
         <button onclick={toggleDeck} class:off={!prefs.controls} class:live={!prefs.controls && playing} aria-expanded={prefs.controls} aria-label="底部按鈕" title={prefs.controls ? '收起底部按鈕' : guest ? '顯示底部按鈕（翻頁、目錄）' : '顯示底部按鈕（播放、翻頁、目錄）'}><Icon name="tape" size={19} /></button>
         {#if wideScreen}
           <button onclick={toggleSidebar} class:off={!prefs.sidebar} aria-expanded={prefs.sidebar} aria-label="側欄" title={prefs.sidebar ? '收起側欄' : '顯示側欄'}><Icon name="side" size={19} /></button>
@@ -1730,6 +1732,12 @@
   :global(:root[data-eink='true']) .no {
     color: #fff;
   }
+  /* 手機把位置讓給書名；書號在書櫃看得到 */
+  @media (max-width: 480px) {
+    .no {
+      display: none;
+    }
+  }
   .ttl {
     flex: 1;
     min-width: 0;
@@ -1744,6 +1752,7 @@
   }
   .tools {
     display: flex;
+    color: var(--tape-dim);
     margin: -6px -10px -6px 0;
   }
   .tools button {
