@@ -21,6 +21,8 @@ users:
 # images: /books/clippings-images
 
 scanHour: 3
+# 意思搜尋（選用）：網址與通行碼都填才啟用
+# meaning: { url: https://example.org, token: ... }
 # Book ratings from Hardcover (optional). ／ 書的評分（選用）：Hardcover 帳號設定頁產生的通行碼
 # hardcoverToken: ...
 # Source logos for articles without a cover (optional): author or category → image file. ／ 沒有封面的文章用來源標誌（選用）：作者或分類 → 圖檔

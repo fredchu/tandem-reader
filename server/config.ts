@@ -23,6 +23,7 @@ export type Config = {
   shareStripDomains: string[]
   backupDir: string | null
   scanHour: number
+  meaning?: { url: string; token: string }
   hardcoverToken: string | null
   sourceCovers: Record<string, string>
 }
@@ -38,9 +39,12 @@ export function loadConfig(): Config {
   mkdirSync(dataDir, { recursive: true })
   const file = process.env.TANDEM_CONFIG ?? `${dataDir}/tandem.yaml`
   let y: Partial<Config> & { sources?: Source[] } = {}
-  if (existsSync(file)) y = parse(readFileSync(file, 'utf8')) ?? {}
+  if (existsSync(file)) y = parse(readFileSync(file, 'utf8'), { prettyErrors: false }) ?? {}
   const sources = y.sources ?? (process.env.TANDEM_LIBRARY ? [{ type: 'epub' as const, path: process.env.TANDEM_LIBRARY }] : [])
+  const url = typeof y.meaning?.url === 'string' && y.meaning.url.trim().replace(/\/+$/, '')
+  const token = typeof y.meaning?.token === 'string' && y.meaning.token.trim()
   return {
+    meaning: url && token ? { url, token } : undefined,
     dataDir,
     port: Number(process.env.PORT ?? y.port ?? 8890),
     host: process.env.HOST ?? y.host ?? '127.0.0.1',

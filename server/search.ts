@@ -14,7 +14,8 @@ import { readMd, renderMd } from './md.ts'
 import { finalPairs, scanState } from './scan.ts'
 import { s2t } from './share-page.ts'
 
-const pack = promisify(deflate), unpack = promisify(inflate)
+const pack = promisify(deflate)
+export const unpack = promisify(inflate)
 const blocks = /^(address|article|aside|blockquote|br|caption|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|td|th|tr|ul)$/
 const hasLink = (n: Node): boolean => n.children.some(c => c.tag === 'a' || hasLink(c))
 
@@ -194,10 +195,11 @@ export function textSearch(db: Dbs, dir: string, images?: string | null) {
     await active
     active = undefined
   }
-  return { sync, stop, query: (user: string, params: Record<string,string>) => query(file, db, user, params, () => !!active || scanState.running) }
+  const indexing = () => !!active || scanState.running
+  return { sync, stop, indexing, query: (user: string, params: Record<string,string>) => query(file, db, user, params, indexing) }
 }
 
-type Candidate = { id: string; kind: string; title: string; author: string; source: string; hasAudio: number; ch: number; chapterTitle: string; chapterCount: number; simplified: number; added: number; exact: number; raw: Buffer; times: string | null }
+export type Candidate = { id: string; kind: string; title: string; author: string; source: string; hasAudio: number; ch: number; chapterTitle: string; chapterCount: number; simplified: number; added: number; exact: number; raw: Buffer; times: string | null }
 const boundary = `(?!${east.source})${word.source}`
 function term(text: string) {
   const letters = [...indexWords(text)]
@@ -221,7 +223,7 @@ function verify(raw: string, terms: ReturnType<typeof term>[]) {
   }
   return { start, end, score }
 }
-function snippet(row: Candidate, raw: string, match: NonNullable<ReturnType<typeof verify>>, convert: boolean) {
+export function snippet(row: Candidate, raw: string, match: NonNullable<ReturnType<typeof verify>>, convert: boolean, passage = false) {
   const { start, end, score } = match
   const { raw: compressed, times, exact, simplified, added, ...info } = row
   const display = (s: string) => convert ? s2t(s) : s
@@ -231,22 +233,35 @@ function snippet(row: Candidate, raw: string, match: NonNullable<ReturnType<type
     for (let i = 0; i < map.length && map[i] <= start; i += 2) sec = map[i+1]
   }
   const hit = { ...info, hasAudio: !!info.hasAudio, off: exact ? indexWords(display(raw.slice(0,start))).length : null,
-    frac: start / raw.length, sec, before: display(raw.slice(Math.max(0,start-30),start)), match: display(raw.slice(start,end)), after: display(raw.slice(end,end+30)) }
+    frac: start / raw.length, sec, before: passage ? '' : display(raw.slice(Math.max(0,start-30),start)), match: passage ? '' : display(raw.slice(start,end)),
+    after: passage ? display(raw.slice(start,end).replace(/\r\n?|\n/g,' ')) : display(raw.slice(end,end+30)) }
   return { score, added, hit }
 }
-async function query(file: string, db: Dbs, user: string, params: Record<string,string>, indexing: () => boolean) {
-  const { q = '', limit = '30', ids, source, audio, s2t = '1' } = params
+export function searchParams(params: Record<string,string>, fallback: string, max: number) {
+  const { q = '', limit = fallback, ids, source, audio, s2t = '1' } = params
   const list = ids?.split(',')
-  if (!/^\d+$/.test(limit) || +limit < 1 || +limit > 50 || [...q].length > 100 || (list && (list.length > 300 || list.some(id => !id.trim()))) || !/^[01]$/.test(s2t) || (audio !== undefined && audio !== '1')) return null
-  const words = fold(q.trim()).split(/\s+/)
-  if (words.some(w => [...indexWords(w)].length < 2)) return { hits: [], tooShort: true }
-  const terms = words.map(term)
-  const where = ['ft match ?'], args = [terms.map(t => t.match).join(' AND ')]
+  if (!/^\d+$/.test(limit) || +limit < 1 || +limit > max || [...q].length > 100 || (list && (list.length > 300 || list.some(id => !id.trim()))) || !/^[01]$/.test(s2t) || (audio !== undefined && audio !== '1')) return null
+  const where: string[] = [], args: string[] = []
   if (source !== undefined) { where.push('b.source=?'); args.push(source) }
   if (audio) where.push('b.hasAudio=1')
   if (list) { where.push('b.id in (select value from json_each(?))'); args.push(JSON.stringify(list)) }
-  const ranked: ReturnType<typeof snippet>[] = []
+  return { q, limit: +limit, s2t, where, args }
+}
+export function conversion(db: Dbs, user: string, s2t: string) {
   const setting = db.user.prepare("select json_extract(json,'$.s2t') from settings where user=? and id=?").pluck()
+  return (row: Candidate) => Boolean(setting.get(user,row.id) ?? (s2t === '1' && row.simplified))
+}
+export const chapterSelect = 'select b.id,b.kind,b.title,b.author,b.source,b.hasAudio,b.chapterCount,b.simplified,b.added,c.* from chapters c join books b on b.id=c.id'
+async function query(file: string, db: Dbs, user: string, params: Record<string,string>, indexing: () => boolean) {
+  const parsed = searchParams(params, '30', 50)
+  if (!parsed) return null
+  const { q, limit, s2t, where, args } = parsed
+  const words = fold(q.trim()).split(/\s+/)
+  if (words.some(w => [...indexWords(w)].length < 2)) return { hits: [], tooShort: true }
+  const terms = words.map(term)
+  where.unshift('ft match ?'); args.unshift(terms.map(t => t.match).join(' AND '))
+  const ranked: ReturnType<typeof snippet>[] = []
+  const convert = conversion(db, user, s2t)
   // 獨立讀取快照：逐列解壓時不阻擋背景寫入，排序也不帶壓縮內文。
   const reader = new Database(file, { readonly: true })
   let n = 0, truncated = false
@@ -254,14 +269,14 @@ async function query(file: string, db: Dbs, user: string, params: Record<string,
     reader.exec('pragma cache_size=-1024; pragma temp_store=file')
     const from = `from ft join chapters c on c.rowid=ft.rowid join books b on b.id=c.id where ${where.join(' and ')}`
     const candidates = reader.prepare(`select c.rowid rid ${from} order by bm25(ft) limit 300`)
-    const get = reader.prepare('select b.id,b.kind,b.title,b.author,b.source,b.hasAudio,b.chapterCount,b.simplified,b.added,c.* from chapters c join books b on b.id=c.id where c.rowid=?')
+    const get = reader.prepare(`${chapterSelect} where c.rowid=?`)
     for (const { rid } of candidates.iterate(...args) as Iterable<{ rid: number }>) {
       if (++n % 20 === 0) await yieldLoop()
       if (n === 300) truncated = !!reader.prepare(`select 1 ${from} limit 1 offset 300`).get(...args)
       const row = get.get(rid) as Candidate
       const raw = (await unpack(row.raw)).toString('utf8')
       const m = verify(raw, terms)
-      if (m) ranked.push(snippet(row, raw, m, Boolean(setting.get(user,row.id) ?? (s2t === '1' && row.simplified))))
+      if (m) ranked.push(snippet(row, raw, m, convert(row)))
     }
   } finally { reader.close() }
   ranked.sort((a,b) => b.score - a.score || b.added - a.added)

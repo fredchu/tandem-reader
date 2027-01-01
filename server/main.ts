@@ -10,6 +10,7 @@ import { loadConfig, canEditPairs } from './config.ts'
 import { openDbs } from './db.ts'
 import { runScan, scanState, finalPairs, ensureCueMap } from './scan.ts'
 import { updateRatings } from './ratings.ts'
+import { meaningSearch } from './meaning.ts'
 import { textSearch } from './search.ts'
 import { projectedMarks } from './marks.ts'
 import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
@@ -22,6 +23,7 @@ import { GUEST_CSP, ROBOTS, describe, epubChapter, firstImage, guardCss, guestBo
 const cfg = loadConfig()
 const db = openDbs(cfg.dataDir)
 const search = textSearch(db, cfg.dataDir, cfg.images)
+const meaning = meaningSearch(db, cfg.dataDir, cfg.meaning, search.indexing)
 type Env = { Variables: { user: string } }
 const app = new Hono<Env>()
 
@@ -56,7 +58,7 @@ async function identity(c: Context<Env>): Promise<string | null> {
   if (!login) return null
   return cfg.users[login.toLowerCase()] ?? null
 }
-app.use('/api/search/text', async (c, next) => {
+app.use('/api/search/*', async (c, next) => {
   c.header('Cache-Control', 'private, no-store')
   await next()
 })
@@ -511,6 +513,15 @@ app.delete('/api/pairs/:audio', (c) => {
   db.user.prepare('delete from pairs where audio = ?').run(c.req.param('audio'))
   search.sync()
   return c.json({ ok: true })
+})
+app.get('/api/search/books', c => c.json(meaning.books()))
+app.get('/api/search/raw/:id', async c => {
+  const book = await meaning.raw(c.req.param('id'))
+  return book ? c.json(book) : c.notFound()
+})
+app.get('/api/search/meaning', async c => {
+  const result = await meaning.query(c.get('user'), c.req.query())
+  return result ? c.json(result) : c.json({ error: 'invalid search' }, 400)
 })
 app.get('/api/search/text', async (c) => {
   const result = await search.query(c.get('user'), c.req.query())

@@ -4,7 +4,7 @@
   import { catNo, stripes, fmtDur } from '../lib/catno'
   import { savedList, recentList } from '../lib/offline'
   import { guestCode } from '../lib/guest'
-  import { searchError, searchText, status, type Hit } from '../lib/search'
+  import { distinctPassages, searchMeaning, searchError, searchText, status, type Hit, type Meaning } from '../lib/search'
   import { player, now, go, openHit } from '../lib/session.svelte'
   import Icon from '../ui/Icon.svelte'
   import Unfull from '../ui/Unfull.svelte'
@@ -53,11 +53,14 @@
   const onDevice = (id: string) => !!(saved[id] || recent[id])
 
   let hits = $state<Hit[]>([])
+  let meaning = $state<Meaning | 'loading' | null>(null)
+  const passages = $derived(distinctPassages(meaning && meaning !== 'loading' ? meaning.hits : [], hits))
   let message = $state('')
   const query = $derived(q.trim())
   const searching = $derived(!guestCode && [...query].length >= 2)
   $effect(() => {
     hits = []
+    meaning = null
     message = ''
     if (!searching) return
     if (offlineOnly || !navigator.onLine) {
@@ -80,7 +83,16 @@
         if (!signal.aborted) message = searchError(plainError(e).kind === 'offline')
       }
     }, 300)
-    return () => { clearTimeout(timer); controller.abort() }
+    const meaningTimer = [...text.replace(/\s/g, '')].length < 4 ? undefined : setTimeout(async () => {
+      meaning = 'loading'
+      try {
+        const result = await searchMeaning(text, filter, ids, convert, signal, getJson)
+        if (!signal.aborted) meaning = result
+      } catch {
+        if (!signal.aborted) meaning = null
+      }
+    }, 700)
+    return () => { clearTimeout(timer); clearTimeout(meaningTimer); controller.abort() }
   })
 
   async function load() {
@@ -331,16 +343,31 @@
     <button class="more" onclick={() => (limit += 60)}>再列 60 本（還有 {list.length - limit} 本）</button>
   {/if}
   {#if searching}
-    <section class="matches">
-      <h2>內文裡找到</h2>
-      {#each hits as hit}
+    {#snippet rows(items: Hit[])}
+      {#each items as hit}
         <button onclick={() => openHit(hit)}>
           <span>{hit.title} · {hit.chapterTitle || `第 ${hit.ch + 1} 章`}</span>
-          {hit.before}<strong>{hit.match}</strong>{hit.after}
+          {hit.before}{#if hit.match}<strong>{hit.match}</strong>{/if}{hit.after}
         </button>
       {/each}
+    {/snippet}
+    <section class="matches">
+      <h2>內文裡找到</h2>
+      {@render rows(hits)}
       <p role="status">{message}</p>
     </section>
+    {#if meaning === 'loading' || meaning?.state === 'down' || passages.length}
+      <section class="matches">
+        <h2>意思相近的段落</h2>
+        {#if meaning === 'loading'}
+          <p role="status">正在找意思相近的段落…</p>
+        {:else if meaning?.state === 'down'}
+          <p role="status">意思搜尋現在連不上，上面的關鍵字結果不受影響。</p>
+        {:else}
+          {@render rows(passages)}
+        {/if}
+      </section>
+    {/if}
   {:else if lib && !list.length}
     <p class="banner">{q ? (offlineOnly ? '手機裡沒有符合的書名或作者。' : `找不到「${q}」。`) : offlineOnly && checking ? '連線中…' : tab === '手機裡' || offlineOnly ? '手機裡還沒有存書。連上網後打開一本書，在「顯示」裡按「存下來」，沒網路時就能讀。' : '這一格沒有書。換個分頁看看。'}</p>
   {/if}

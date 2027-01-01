@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canSave, searchError, searchText, status, type Results } from '../src/lib/search.ts'
+import { canSave, distinctPassages, searchMeaning, searchError, searchText, status, type Meaning, type Results } from '../src/lib/search.ts'
 
 test('即使舊請求忽略取消訊號、最後才完成，也不覆蓋新結果', async () => {
   const first = new AbortController()
@@ -16,6 +16,26 @@ test('即使舊請求忽略取消訊號、最後才完成，也不覆蓋新結�
   finish({ hits: [] })
   await assert.rejects(old, { name: 'AbortError' })
   assert.equal(shown, '新詞')
+})
+
+test('意思結果獨立取消、依書章去重並保留服務狀態', async () => {
+  const first = new AbortController()
+  let finish!: (r: Meaning) => void
+  const old = searchMeaning('舊的描述', '全部', [], true, first.signal, () => new Promise(resolve => { finish = resolve }))
+  first.abort()
+  for (const state of ['ok','unset','down'] as const) {
+    const r = await searchMeaning('新的描述', '能聽的', [], true, new AbortController().signal, async url => {
+      assert.match(url, /search\/meaning\?.*audio=1/)
+      return { state, hits:[] }
+    })
+    assert.equal(r.state,state)
+  }
+  finish({ state:'ok', hits:[] })
+  await assert.rejects(old, { name:'AbortError' })
+  const hit = { id:'1', ch:0, title:'', chapterTitle:'', before:'', match:'', after:'段落', off:0, frac:0, sec:null }
+  const other = [{ ...hit, ch:1 }, { ...hit, id:'2' }]
+  assert.deepEqual(distinctPassages([hit,...other], [hit]), other)
+  assert.deepEqual(distinctPassages([hit], []), [hit])
 })
 
 test('離線不是找不到，建索引與截斷都說明', () => {

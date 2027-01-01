@@ -14,14 +14,36 @@ export function status(r: Results) {
     !r.indexing && !r.hits.length && '內文找不到符合的段落'].filter(Boolean).join('；')
 }
 
-export async function searchText(q: string, tab: string, ids: string[], s2t: boolean, signal: AbortSignal,
-  request: (url: string, signal: AbortSignal) => Promise<Results>) {
+function* filters(q: string, tab: string, ids: string[], s2t: boolean) {
   const params = new URLSearchParams({ q, s2t: s2t ? '1' : '0' })
   if (tab === '能聽的') params.set('audio', '1')
   else if (tab !== '全部' && tab !== '手機裡') params.set('source', tab)
-  const result: Results = { hits: [] }
   for (let i = 0; i < (tab === '手機裡' ? ids.length : 1); i += 300) {
     if (tab === '手機裡') params.set('ids', ids.slice(i, i + 300).join(','))
+    yield params.toString()
+  }
+}
+
+export type Meaning = { hits: Hit[]; state: 'ok' | 'down' | 'unset' }
+export function distinctPassages(passages: Hit[], keywords: Hit[]) {
+  return passages.filter(p => !keywords.some(k => k.id === p.id && k.ch === p.ch))
+}
+export async function searchMeaning(q: string, tab: string, ids: string[], s2t: boolean, signal: AbortSignal,
+  request: (url: string, signal: AbortSignal) => Promise<Meaning>): Promise<Meaning> {
+  const hits: Hit[] = []
+  for (const params of filters(q, tab, ids, s2t)) {
+    const r = await request(`/api/search/meaning?${params}`, signal)
+    signal.throwIfAborted()
+    if (r.state !== 'ok') return { state: r.state === 'down' ? 'down' : 'unset', hits: [] }
+    hits.push(...r.hits)
+  }
+  return { state: 'ok', hits }
+}
+
+export async function searchText(q: string, tab: string, ids: string[], s2t: boolean, signal: AbortSignal,
+  request: (url: string, signal: AbortSignal) => Promise<Results>) {
+  const result: Results = { hits: [] }
+  for (const params of filters(q, tab, ids, s2t)) {
     const r = await request(`/api/search/text?${params}`, signal)
     // 即使取消前已收到回應，也不能讓舊查詢更新畫面。
     signal.throwIfAborted()
