@@ -648,7 +648,13 @@
     pending = previewCue = cue = -1
     back = null
     const c = item.audio && original?.cue != null ? book.chapterOfCue(original.cue) : original?.ch ?? 0
-    await openAt(c, original)
+    try {
+      await openAt(c, original)
+    } catch {
+      loading = false
+      toast('原本那一章打不開，請檢查網路後再試')
+    }
+    if (book.ch !== c) return // 沒換過去就還在查看中，再捲也不會蓋掉進度
     // 回到原本的地方就恢復平常的閱讀，接著讀下去要照常存進度
     viewing = false
   }

@@ -176,7 +176,11 @@ export function textSearch(db: Dbs, dir: string, images?: string | null) {
     }
     for (const b of wanted.values()) {
       if (ticket !== generation) return
-      try { await build(b, ticket) } catch (e) { console.warn('search index', b.id, e) }
+      try { await build(b, ticket) } catch (e) {
+        // 內容或配對已經變了，舊的那份跳過去會對不上，先撤下，下次同步再建
+        if (ticket === generation) remove(b.id)
+        console.warn('search index', b.id, e)
+      }
     }
   }
   function sync() {

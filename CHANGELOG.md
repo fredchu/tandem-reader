@@ -3,6 +3,8 @@
 ## Unreleased ／ 未發布
 
 ### Features ／ 功能
+- Full-text search: typing two or more characters in the shelf's search box also lists passages found inside books, articles and transcripts, in traditional or simplified Chinese. Opening a result shows that passage without touching your saved place; choose "go back to where I was" or "read from here". The index (`search.db` in the data folder) is built in the background after the next scan and can be deleted and rebuilt at any time. New endpoint: `GET /api/search/text`. Share guests cannot search.
+  搜內文：書櫃的搜尋框打兩個字以上，也會列出書、文章、逐字稿裡的段落，繁體簡體互相找得到。點開只是「查看中」，不會動到原本的進度；可以按「回到原本讀的地方」或「從這裡讀」。索引（資料夾裡的 `search.db`）在下次掃描後於背景建立，刪掉會自己重建。新介面 `GET /api/search/text`。分享頁的訪客不能搜尋。
 - The shelf has a fullscreen button too (or press F). Fullscreen now carries over between the shelf and the reader. On iPhone, where there is no browser fullscreen, it hides the shelf's top bar and leaves a small exit button in the top-right corner.
   書櫃也有全螢幕按鈕（電腦也可以按 F）。在書櫃和閱讀頁之間切換時，全螢幕會保持。iPhone 不支援瀏覽器全螢幕，改成收起書櫃的頂端列，右上角留一顆小鈕可以退出。
 - The shelf and the reader have a refresh button, for installed web apps that have no browser reload. It also picks up a new version if there is one, and stays put with a message when the server can't be reached.
