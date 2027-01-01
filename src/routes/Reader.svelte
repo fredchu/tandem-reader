@@ -4,7 +4,9 @@
   import { getJson, pickPos as newest, cachedJson, send, savePos, localPos, beacon, flush, conn, plainError, type Pos } from '../lib/api'
   import { sharingEnabled, getShare, putShare, deleteShare, shareText, type ShareView } from '../lib/api'
   import { native, nativeOwns, matches, loadFor } from '../reader/native'
-  import { browser, subscribePlayer, player, now, toast, go } from '../lib/session.svelte'
+  import { indexWords } from '../../shared/mark-index'
+  import { canSave } from '../lib/search'
+  import { browser, subscribePlayer, player, now, toast, go, takeHit } from '../lib/session.svelte'
   import { prefs, savePrefs } from '../lib/prefs.svelte'
   import { catNo, stripes, fmtTime } from '../lib/catno'
   import { openNativeItem, clearing, changed, deleting, newer, unavailable, isSaved, audioProgress, saveItem, removeItem, keepRecent, cacheMarks, marksUrl } from '../lib/offline'
@@ -20,6 +22,13 @@
   let { id }: { id: string } = $props()
   // 訪客模式：只能讀分享的這一篇，不能寫、不記進度、沒有聲音。id 就是分享碼
   const guest = !!guestCode
+  // App 按書籍 id 重建閱讀器，只在建立時取走一次。
+  // svelte-ignore state_referenced_locally
+  const hit = guest ? null : takeHit(id)
+  let viewing = $state(!!hit)
+  let original: Pos | null = null
+  let previewCue = -1
+  let readyToRead = $state(false)
   let guestMarks = $state(true) // 分享帶不帶劃線：不帶就整個劃線分頁不顯示
 
   let item = $state<Item | null>(null)
@@ -258,7 +267,8 @@
       const fresh = opened ? Promise.resolve(opened.item) : getJson<Item & { redirect?: string }>(`/api/item/${id}`)
       fresh.catch(() => {})
       const cached = native ? null : await cachedJson<Item & { redirect?: string }>(`/api/item/${id}`)
-      const it = cached ?? (await fresh)
+      // 搜尋的位置是按伺服器最新的繁簡設定算的。
+      const it = hit && cached ? await fresh.catch(() => cached) : cached ?? (await fresh)
       if (it.redirect) return go(`/r/${it.redirect}`)
       item = it
       if (it.realKind === 'md' || it.realKind === 'epub') shareLoad = loadShare()
@@ -274,7 +284,19 @@
       marks = book.marks = (cached ? (await cachedJson<Mark[]>(markUrl)) ?? (await cachedJson<Mark[]>(`/api/marks/${id}`)) : null) ?? (await freshMarks.catch(() => []))
       const pos = pickPos(it)
       seenAt = pos?.at ?? 0
-      if (mine && (native ? playing : player.time)) {
+      if (hit) {
+        original = pos
+        simplified = it.simplified
+        if (it.settings.s2t ?? (prefs.s2t && simplified)) book.s2t = await getS2T()
+        previewCue = hit.sec == null ? -1 : cueOf(hit.sec)
+        const c = previewCue < 0 ? hit.ch : book.chapterOfCue(previewCue)
+        await openAt(c, { ch: c, at: 0, off: hit.off ?? undefined, frac: hit.frac ?? undefined })
+        if (!root?.isConnected) return
+        const sentence = previewCue < 0 ? null : book.cueRange(previewCue)
+        if (sentence && !book.inView(sentence)) book.scrollToRange(sentence, 'center', false)
+        book.flash(hit.off, indexWords(hit.match), sentence)
+        readyToRead = true
+      } else if (mine && (native ? playing : player.time)) {
         await openAt(book.chapterOfCue(cueOf(player.time)), null)
         follow(cueOf(player.time), true)
       } else if (pos) {
@@ -284,7 +306,7 @@
       // 簡體偵測要看原文：先照原樣載入，判斷完再決定要不要轉
       // 字典 1 MB：只有伺服器判定是簡體、或這本手動打開轉換時才下載
       simplified = it.simplified
-      if (it.settings.s2t ?? (prefs.s2t && simplified)) {
+      if (!hit && (it.settings.s2t ?? (prefs.s2t && simplified))) {
         const f = await getS2T()
         book.s2t = f
         convertTree(root, f)
@@ -316,6 +338,7 @@
     online = !conn.cached
     item.progress = it.progress
     const p = it.progress as Pos | null
+    if (hit) return
     if (p && lastLocal === 0 && !(mine && player.time) && p.at > (opened?.at ?? 0)) {
       const c = it.audio && p.cue != null ? book.chapterOfCue(p.cue) : (p.ch ?? 0)
       await openAt(c, p)
@@ -448,7 +471,7 @@
 
   // 聲音走到第 i 段：換章、畫底色、跟著捲
   async function follow(i: number, force = false) {
-    if (!book || (i === cue && !force)) return
+    if (viewing || !book || (i === cue && !force)) return
     cue = i
     if (!book.hasCue(i) && item?.kind === 'epub') {
       const c = book.chapterOfCue(i)
@@ -493,13 +516,19 @@
   let lastGood: Pos | null = null
   const measurable = () => !!host?.isConnected && host.clientWidth > 0 && host.clientHeight > 0
   function rememberPos() {
-    if (book && item && !loading && book.ch >= 0 && measurable()) lastGood = currentPos()
+    if (!viewing && book && item && !loading && book.ch >= 0 && measurable()) lastGood = currentPos()
   }
-  function save(push: boolean) {
-    if (guest || !book || !item || loading || book.ch < 0 || (native && !native.readyReceived)) return
+  function save(push: boolean, startCue = -1) {
+    if (!canSave(guest, viewing) || !book || !item || loading || book.ch < 0 || (native && !native.readyReceived)) return
     if (nativeOwns(id) && !readMoved) { moved = false; return }
-    const p = measurable() ? currentPos() : lastGood
+    const p: (Pos & { all?: number }) | null = measurable() ? currentPos() : lastGood
     if (!p) return
+    // 首次載入聲音時，瀏覽器要等 metadata 到了才真的跳秒數。
+    if (startCue >= 0) {
+      p.cue = startCue
+      p.sec = book.cues[startCue].start
+      if (duration) p.all = Math.min(1, p.sec / duration)
+    }
     lastGood = p
     if (native && nativeOwns(id)) {
       if (readMoved && native.readPos(id, p, mine)) readMoved = false
@@ -521,9 +550,10 @@
   // 這個畫面看過的最新進度時間：回到前景時，別處比它新才跳過去
   let seenAt = 0
   const markRead = () => {
-    if (native?.paused(id)) readMoved = true
+    if (!viewing && native?.paused(id)) readMoved = true
   }
   const markUser = () => {
+    if (viewing) { pending = -1; return }
     markRead()
     moved = true
     userScrollUntil = Date.now() + 6000
@@ -553,7 +583,7 @@
       const r = book.cueRange(cue)
       away = !!r && playing && !book.inView(r)
     }
-    if (Date.now() - userScrolledAt > 1500) return
+    if (viewing || Date.now() - userScrolledAt > 1500) return
     clearTimeout(scrollTimer)
     scrollTimer = window.setTimeout(() => {
       if (!playing) save(true)
@@ -564,6 +594,7 @@
   let pausedGen: number | undefined
   let following = false
   function playerChanged() {
+    if (viewing) return
     if (native) {
       const gen = native.paused(id) ? native.confirmed?.gen : undefined
       if (gen !== pausedGen) {
@@ -587,14 +618,16 @@
     if (i !== cue) follow(i)
     if (Date.now() - lastLocal > 4000) save(Date.now() - lastPush > 20000)
   }
-  function ensureMine(autoplay = false) {
+  function ensureMine(autoplay = false, startCue = -1) {
     if (!item?.audio) return false
     if (!mine) {
       const audio = item.audio
       const r = cue >= 0 ? book!.cueRange(cue) : null
       const i = r && book!.inView(r) ? cue : book!.topCue()
       const p = pickPos(item)
-      const start = i >= 0 ? (i === cue && p?.cue === cue && p.sec != null ? p.sec : book!.cues[i].start) : (p?.sec ?? 0)
+      const start = startCue >= 0 ? book!.cues[startCue].start
+        : i >= 0 ? (i === cue && p?.cue === cue && p.sec != null ? p.sec : book!.cues[i].start)
+        : (p?.sec ?? 0)
       if (native) {
         readMoved = moved = false
         native.load(loadFor(item, audio, id, start, autoplay))
@@ -610,7 +643,52 @@
     if (browser) browser.keepAlive = prefs.keepAlive
     return true
   }
+  async function returnToOriginal() {
+    if (!book || !item || loading) return
+    pending = previewCue = cue = -1
+    back = null
+    const c = item.audio && original?.cue != null ? book.chapterOfCue(original.cue) : original?.ch ?? 0
+    await openAt(c, original)
+    // 回到原本的地方就恢復平常的閱讀，接著讀下去要照常存進度
+    viewing = false
+  }
+
+  function visibleCue() {
+    if (!book) return -1
+    const r = previewCue >= 0 ? book.cueRange(previewCue) : null
+    return r && book.inView(r) ? previewCue : book.topCue()
+  }
+
+  function startReading() {
+    if (!book || loading || !readyToRead) return
+    const i = visibleCue()
+    // 同一本已在播放或暫停：先把聲音對到畫面，不能把舊秒數和新文字位置一起存。
+    if (mine && i < 0 && playing) {
+      // 這一章沒有對應的聲音，暫停後才改存文字位置。
+      player.pause()
+      if (playing) {
+        toast('正在暫停播放，請再按一次「從這裡讀」')
+        return
+      }
+    }
+    if (mine && i >= 0) player.seek(book.cues[i].start, playing)
+    viewing = false
+    back = null
+    pending = -1
+    cue = i
+    markUser()
+    save(true, i)
+  }
+
   function toggle() {
+    if (viewing) {
+      if (!readyToRead || loading || !item?.audio) return
+      if (playing) return player.pause()
+      const i = visibleCue()
+      if (i >= 0) playCue(i)
+      else toast('這一頁沒有對應的聲音')
+      return
+    }
     if (native) pending = -1
     if (native && !mine) {
       if (readMoved) save(true)
@@ -627,11 +705,25 @@
     if (!playing) save(true)
   }
   function jump(d: number) {
-    if (!ensureMine()) return
+    if (viewing || !ensureMine()) return
     userScrollUntil = 0
     player.jump(d)
   }
   function playCue(i: number) {
+    if (viewing) {
+      if (!readyToRead || loading || !book?.cues[i]) return
+      if (mine) player.seek(book.cues[i].start, true)
+      else {
+        if (!ensureMine(true, i)) return
+        browser?.play()
+      }
+      back = null
+      viewing = false
+      pending = -1
+      void follow(i, true)
+      save(true, i)
+      return
+    }
     if (!ensureMine() || !book) return
     pending = -1
     userScrollUntil = 0
@@ -647,6 +739,7 @@
   const tapePos = $derived(scrubbing ? scrubVal : byAudio && (mine || item?.kind === 'audio') ? time : audioDur * overall)
   function seekTo(t: number) {
     scrubbing = false
+    if (viewing) return
     rememberJump() // 先記：還沒載入聲音時只記文字位置
     if (!ensureMine()) return
     pending = -1
@@ -746,7 +839,7 @@
     if (!item?.audio) return
     const i = book.cueAtPoint(e.clientX, e.clientY)
     if (i < 0) return
-    if (playing) playCue(i)
+    if (playing && !viewing) playCue(i)
     else {
       pending = i
       markRead()
@@ -856,7 +949,7 @@
   let backTimer = 0
   function spotHere(): Spot | null {
     if (!book) return null
-    const time = item?.audio && mine ? player.time : null
+    const time = !viewing && item?.audio && mine ? player.time : null
     const t = item?.kind === 'epub' ? item.chapters[ch]?.title || `第 ${ch + 1} 段` : ''
     // 有聲書看時間就認得出來；沒聲音的只寫章名前幾個字，按鈕才能維持一行
     const short = t.length > 9 ? t.slice(0, 9) + '…' : t
@@ -885,7 +978,7 @@
     if (to.ch !== ch) await openAt(to.ch, { ch: to.ch, off: to.off, at: 0 })
     else book.scrollToOff(to.off)
     // 只記了文字位置、聲音卻已經跳走：聲音也拉回畫面上這段
-    if (to.time == null && mine && item?.audio) {
+    if (!viewing && to.time == null && mine && item?.audio) {
       const i = book.topCue()
       if (i >= 0 && (!native || playing)) player.seek(book.cues[i].start, playing)
     }
@@ -1044,7 +1137,7 @@
 
   // ---------- 前景／背景 ----------
   async function onVis() {
-    if (guest) return
+    if (!canSave(guest, viewing)) return
     if (document.visibilityState === 'hidden') {
       if (!book || loading || book.ch < 0) return
       if (nativeOwns(id)) { if (readMoved || moved) save(false); return }
@@ -1231,7 +1324,7 @@
   data-bookstyle={prefs.bookStyle ? 'on' : 'off'}
   data-vertical={prefs.vertical}
 >
-  <header class="spine">
+  <header class="spine" class:viewing>
     <div class="stripes" aria-hidden="true">
       {#each stripes(id) as c}<i style:background={c}></i>{/each}
     </div>
@@ -1251,6 +1344,13 @@
         <button onclick={toggleFull} aria-pressed={full} aria-label={full ? '離開全螢幕' : '全螢幕'} title={full ? '離開全螢幕（F）' : '全螢幕（F）'}><Icon name={full ? 'min' : 'max'} size={19} /></button>
       </span>
     </div>
+    {#if viewing}
+      <div class="row preview">
+        查看中
+        <button disabled={!readyToRead || loading} onclick={returnToOriginal}>回到原本讀的地方</button>
+        <button disabled={!readyToRead || loading} onclick={startReading}>從這裡讀</button>
+      </div>
+    {/if}
     <div class="row sub">
       <span class="by">{item?.author ? item.author + ' ／ ' : ''}{chTitle}</span>
       <span class="counter cond" title={`${remainText}（${byAudio ? '照聲音長度' : `照每分鐘約 ${perMin} 字估`}，已讀 ${Math.round(overall * 100)}%）`} aria-label={remainText}><i aria-hidden="true">{overall >= 0.999 ? '讀完' : '還要'}</i>
@@ -1358,7 +1458,7 @@
         <Reels frac={scrubbing && audioDur ? scrubVal / audioDur : overall} spinning={playing} />
         {#if audioDur}
           <input
-            class="scrub"
+            class="scrub" disabled={viewing}
             type="range"
             min="0"
             max={audioDur}
@@ -1386,11 +1486,11 @@
     <!-- 沒聲音的書只留一排：內文才是主角，章節與進度擠進中間那顆 -->
     <div class="keys" class:slim={!item?.audio}>
       {#if item?.audio}
-        <button onclick={() => jump(-15)} aria-label="倒轉 15 秒"><Icon name="back" size={18} /><span class="cond">15</span></button>
+        <button disabled={viewing} onclick={() => jump(-15)} aria-label="倒轉 15 秒"><Icon name="back" size={18} /><span class="cond">15</span></button>
         <button class="play" onclick={toggle} aria-label={playing ? '暫停' : '播放'}>
           <Icon name={playing ? 'pause' : 'play'} size={20} /><span>{playing ? '暫停' : '播放'}</span>
         </button>
-        <button onclick={() => jump(30)} aria-label="快轉 30 秒"><span class="cond">30</span><Icon name="fwd" size={18} /></button>
+        <button disabled={viewing} onclick={() => jump(30)} aria-label="快轉 30 秒"><span class="cond">30</span><Icon name="fwd" size={18} /></button>
       {:else}
         {#if chCount > 1}<button class="ico" onclick={() => gotoCh(ch - 1)} disabled={ch === 0} aria-label="上一章"><Icon name="left" size={20} /></button>{/if}
         <button class="mid" onclick={() => (sheet = sheet === 'toc' ? '' : 'toc')} aria-label="目錄">
@@ -1640,7 +1740,9 @@
   .deckapp.fake {
     padding-top: var(--safe-t);
   }
-  .deckapp.fake .spine {
+  .preview { justify-content: center; flex-wrap: wrap; font-size: 14px; }
+  .preview button { padding: 8px; border: 1px solid var(--tape-line); }
+  .deckapp.fake .spine:not(.viewing) {
     display: none;
   }
   .spine,
@@ -1893,6 +1995,7 @@
   .deckapp[data-bi='en'] .bk :global(.tgt) {
     display: none;
   }
+  :global(::highlight(search)) { background-color: #ffd75a; color: #241b10; }
   :global(::highlight(now)) {
     background-color: var(--now-bg);
   }

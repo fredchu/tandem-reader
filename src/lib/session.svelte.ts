@@ -1,3 +1,4 @@
+import type { Hit } from './search'
 import { native } from '../reader/native'
 import { adoptPos, flush } from './api'
 import { receiveSaved } from './offline'
@@ -58,3 +59,14 @@ if (native) {
 export const route = $state({ path: location.hash.slice(1) || '/' })
 addEventListener('hashchange', () => (route.path = location.hash.slice(1) || '/'))
 export const go = (p: string) => (location.hash = p)
+
+let target: Hit | null = null
+export function openHit(hit: Hit) {
+  target = hit
+  go(`/r/${hit.id}`)
+}
+export function takeHit(id: string) {
+  const hit = target
+  target = null
+  return hit?.id === id ? hit : null
+}
