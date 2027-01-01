@@ -10,6 +10,7 @@ import { loadConfig, canEditPairs } from './config.ts'
 import { openDbs } from './db.ts'
 import { runScan, scanState, finalPairs, ensureCueMap } from './scan.ts'
 import { updateRatings } from './ratings.ts'
+import { textSearch } from './search.ts'
 import { projectedMarks } from './marks.ts'
 import { readEntry, sanitizeDoc, scopeCss, docText } from './epub.ts'
 import { readMd, renderMd, imgFile, imageMap } from './md.ts'
@@ -20,6 +21,7 @@ import { GUEST_CSP, ROBOTS, describe, epubChapter, firstImage, guardCss, guestBo
 
 const cfg = loadConfig()
 const db = openDbs(cfg.dataDir)
+const search = textSearch(db, cfg.dataDir, cfg.images)
 type Env = { Variables: { user: string } }
 const app = new Hono<Env>()
 
@@ -54,6 +56,10 @@ async function identity(c: Context<Env>): Promise<string | null> {
   if (!login) return null
   return cfg.users[login.toLowerCase()] ?? null
 }
+app.use('/api/search/text', async (c, next) => {
+  c.header('Cache-Control', 'private, no-store')
+  await next()
+})
 // 只接受本站自己送出的修改請求：別的網站在你登入時偷送的請求一律擋下
 app.use('/api/*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
@@ -497,12 +503,18 @@ app.post('/api/pairs', async (c) => {
   const { audio, text } = await c.req.json()
   db.user.prepare('insert or replace into pairs (audio, text) values (?, ?)').run(audio, text ?? null)
   if (text) await ensureCueMap(db, audio, text)
+  search.sync()
   return c.json({ ok: true })
 })
 app.delete('/api/pairs/:audio', (c) => {
   if (!canEditPairs(cfg, c.get('user'))) return c.json({ error: 'forbidden', hint: '配對只有 pairEditors 名單上的人能改' }, 403)
   db.user.prepare('delete from pairs where audio = ?').run(c.req.param('audio'))
+  search.sync()
   return c.json({ ok: true })
+})
+app.get('/api/search/text', async (c) => {
+  const result = await search.query(c.get('user'), c.req.query())
+  return result ? c.json(result) : c.json({ error: 'invalid search' }, 400)
 })
 app.get('/api/search', (c) => {
   const q = `%${(c.req.query('q') ?? '').trim()}%`
@@ -828,7 +840,10 @@ async function backupUser() {
 }
 // 掃完書再補評分（評分要等新書進了書目才查得到）
 function scanAll() {
-  void runScan(cfg, db).then(() => updateRatings(db, cfg.hardcoverToken))
+  void runScan(cfg, db, search.stop).then(ok => {
+    if (ok) search.sync()
+    return updateRatings(db, cfg.hardcoverToken)
+  })
 }
 setTimeout(scanAll, 500)
 setInterval(() => {

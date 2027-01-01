@@ -140,12 +140,13 @@ function scanAudio(audio: string, vtt: string, src: Source, id: string): Version
   }
 }
 
-export async function runScan(cfg: Config, db: Dbs) {
-  if (scanState.running) return
+export async function runScan(cfg: Config, db: Dbs, stopSync?: () => Promise<void>) {
+  if (scanState.running) return false
   Object.assign(scanState, { running: true, startedAt: Date.now(), done: 0, total: 0, error: null, step: '列出檔案' })
   try {
     // 必須早於 walk/stat 與指紋快取判斷；開著 EPUB 時，SMB 連檔案大小都可能仍是舊的。
     scanState.step = '等待書檔快取更新'
+    if (stopSync) await stopSync()
     await prepareForScan()
     const jobs: { src: Source; file: string; vtt?: string }[] = []
     for (const src of cfg.sources) {
@@ -205,9 +206,11 @@ export async function runScan(cfg: Config, db: Dbs) {
     scanState.step = '配對有聲書'
     await pairAll(db)
     scanState.lastFinished = Date.now()
+    return true
   } catch (e) {
     scanState.error = (e as Error).message
     console.error('scan error', e)
+    return false
   } finally {
     scanState.running = false
     scanState.step = ''

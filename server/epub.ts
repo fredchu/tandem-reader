@@ -71,7 +71,19 @@ async function openIndex(file: string): Promise<ZipIndex> {
     cache.set(file, hit)
     return hit
   }
-  const p = new Promise<ZipIndex>((resolve, reject) => {
+  const p = openPrivateIndex(file)
+  p.catch(() => { if (cache.get(file) === p) cache.delete(file) })
+  cache.set(file, p)
+  while (cache.size > CACHE_MAX) {
+    const [k, v] = cache.entries().next().value!
+    cache.delete(k)
+    void closeIndex(v).catch(() => {})
+  }
+  return p
+}
+
+function openPrivateIndex(file: string) {
+  return new Promise<ZipIndex>((resolve, reject) => {
     const onOpen = (err: Error | null, zip?: yauzl.ZipFile) => {
       // 有些書檔尾多了幾個多餘位元組（註解長度寫 0、後面卻還有東西），一般閱讀器都容忍：當作檔案短一點再開一次
       const m = err && /comment length\. Expected: (\d+)\. Found: (\d+)/i.exec(err.message)
@@ -97,14 +109,11 @@ async function openIndex(file: string): Promise<ZipIndex> {
     let trim = 0
     yauzl.open(file, { lazyEntries: true, autoClose: false }, onOpen)
   })
-  p.catch(() => { if (cache.get(file) === p) cache.delete(file) })
-  cache.set(file, p)
-  while (cache.size > CACHE_MAX) {
-    const [k, v] = cache.entries().next().value!
-    cache.delete(k)
-    void closeIndex(v).catch(() => {})
-  }
-  return p
+}
+
+export async function privateBook(file: string) {
+  const index = await openPrivateIndex(file)
+  return { read: (name: string) => readFrom(index, name), close: () => closeIndex(Promise.resolve(index)) }
 }
 
 // 讀檔時把檔尾多出來的 trim 個位元組當作不存在
@@ -161,9 +170,12 @@ export function forget(file: string) {
 }
 
 export async function readEntry(file: string, name: string): Promise<Buffer | null> {
-  const { zip, entries } = await openIndex(file)
+  return readFrom(await openIndex(file), name)
+}
+
+function readFrom({ zip, entries }: ZipIndex, name: string): Promise<Buffer | null> {
   const e = entries.get(name) ?? entries.get(decodeURIComponent(name))
-  if (!e) return null
+  if (!e) return Promise.resolve(null)
   return new Promise((resolve, reject) => {
     zip.openReadStream(e, (err, s) => {
       if (err || !s) return reject(err)
