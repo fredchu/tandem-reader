@@ -16,7 +16,7 @@
 `GET /api/search/meaning?q=&limit=10&s2t=&source=&audio=&ids=`，參數檢查和 `/api/search/text` 一樣，limit 上限 20。
 - 沒設定：`{ hits: [], state: "unset" }`。
 - 連不上、逾時（8 秒）、回錯：`{ hits: [], state: "down" }`，狀態碼 200。失敗後 30 秒內不再去連，直接回 down。
-- 正常：`{ hits, state: "ok" }`。每筆欄位和 `/api/search/text` 相同：`before` 與 `match` 是空字串，`after` 是那一段開頭約 90 字（去掉開頭空白，換行變空格，照畫面的繁簡）；`off`、`frac`、`sec` 指到那一段開頭第一個非空白字，算法與關鍵字那邊共用。
+- 正常：`{ hits, state: "ok" }`。每筆欄位和 `/api/search/text` 相同：`before` 與 `match` 是空字串，`after` 是那一段開頭約 90 字（去掉開頭空白，換行變空格，照畫面的繁簡）；`off`、`frac`、`sec` 指到那一段開頭第一個非空白字；段落前後會重疊，開頭是半句時跳到下一句（那半句在前一段有完整的一份），算法與關鍵字那邊共用。
 - 有 `source`／`audio`／`ids` 篩選時，先在 search.db 算出符合的 id 再交給意思服務，不可拿到結果才篩。
 - 回來的 `sig` 和 search.db 對不上、章不存在、位置超出範圍、欄位型別不對：丟掉那一筆，不可出錯。
 
