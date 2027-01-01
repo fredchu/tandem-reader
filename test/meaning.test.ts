@@ -30,7 +30,7 @@ for (const enabled of [false, true]) test(`意思搜尋：${enabled ? '啟用' :
   const address = service.address(); assert.ok(address && typeof address !== 'string')
   const meaning = { url: `http://127.0.0.1:${address.port}/`, token: enabled ? token : undefined }
   writeFileSync(join(dir,'tandem.yaml'), JSON.stringify({ meaning, password:'test', sources:['md','audio'].map(type => ({ type, path:dir, label:type })) }))
-  writeFileSync(join(dir,'sample.md'), '互联网𠀀🌊   台湾的故事\n\n下一段')
+  writeFileSync(join(dir,'sample.md'), '互联网𠀀🌊。   台湾的故事\n\n下一段')
   writeFileSync(join(dir,'sound.mp3'), 'audio')
   writeFileSync(join(dir,'sound.vtt'), 'WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n前言\n\n00:00:12.500 --> 00:00:20.000\n第二句\n')
   const child = spawn(process.execPath, ['--experimental-strip-types','server/main.ts'], { env: { PATH:process.env.PATH, HOME:dir, TANDEM_DATA:dir, PORT:'0', TANDEM_SMB_CACHE_SETTLE_MS:'20' } })
@@ -92,6 +92,11 @@ for (const enabled of [false, true]) test(`意思搜尋：${enabled ? '啟用' :
   assert.equal(first.before,''); assert.equal(first.match,'')
   assert.equal(first.after,s2t(text.slice(text.indexOf('台湾')).replace(/\n/g,' ')))
   assert.equal(first.off,indexWords(s2t(text.slice(0,text.indexOf('台湾')))).length)
+  // 從半句開始的段落，跳到下一句
+  const saved = hits
+  hits = [{ ...article, a: 1 }]
+  assert.equal((await api('meaning?q=half')).hits[0].after.trim(), first.after.trim())
+  hits = saved
   assert.equal(first.frac,text.indexOf('台湾')/text.length); assert.equal(second.sec,12.5)
   assert.deepEqual(requests[0], { path:'/find', method:'POST', auth:`Bearer ${token}`, body:{ q:'story', limit:10 } })
   await api(route+'&source=md&limit=20'); assert.deepEqual(requests.at(-1).body.ids,[article.id])

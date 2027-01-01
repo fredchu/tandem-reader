@@ -15,16 +15,23 @@ function valid(value: unknown): value is Position {
     Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 0 && b > a && Number.isFinite(score)
 }
 
-// 以碼點數檢查整段，只記第一個非空白字的 UTF-16 位置。
+// a、b 算的是碼點，先換成 UTF-16 位置。段落前後會重疊，開頭常是半句，跳到下一句再開始。
 function passage(raw: string, { a, b, score }: Position) {
-  let i = 0, offset = 0, start = -1, end = 0, length = 0
+  let i = 0, offset = 0, start = -1, stop = -1
   for (const char of raw) {
-    if (i >= a && start < 0 && /\S/.test(char)) start = offset
+    if (i === a) start = offset
     offset += char.length
-    if (start >= 0 && length++ < 90) end = offset
-    if (++i === b) return start < 0 ? null : { start, end, score }
+    if (++i === b) { stop = offset; break }
   }
-  return null
+  if (start < 0 || stop < 0) return null
+  if (start && !/[。！？!?\n]\s*$/.test(raw.slice(Math.max(0, start - 8), start))) {
+    const half = /^[^。！？!?\n]{0,60}[。！？!?\n]/.exec(raw.slice(start, stop))
+    if (half && raw.slice(start + half[0].length, stop).trim()) start += half[0].length
+  }
+  const text = raw.slice(start, stop), body = text.trimStart()
+  if (!body) return null
+  start += text.length - body.length
+  return { start, end: start + [...body].slice(0, 90).join('').length, score }
 }
 
 export function meaningSearch(db: Dbs, dir: string, config: Config['meaning'], indexing: () => boolean) {
