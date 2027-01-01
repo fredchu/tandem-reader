@@ -6,9 +6,9 @@ export class LoginNeeded extends Error {}
 // 最近一次取資料是不是從手機裡的快取拿的（＝連不到伺服器）
 export const conn = { cached: false }
 
-export async function getJson<T>(url: string): Promise<T> {
+export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   guard(url)
-  const r = await fetch(url, { credentials: 'same-origin' })
+  const r = await fetch(url, { credentials: 'same-origin', signal })
   conn.cached = r.headers.get('x-tandem-cache') === '1'
   if (r.status === 401) throw new LoginNeeded()
   if (!r.ok) throw new HttpError(r.status, url)

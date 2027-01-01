@@ -3,7 +3,9 @@
   import { getJson, cachedJson, conn, plainError } from '../lib/api'
   import { catNo, stripes, fmtDur } from '../lib/catno'
   import { savedList, recentList } from '../lib/offline'
-  import { player, now, go } from '../lib/session.svelte'
+  import { guestCode } from '../lib/guest'
+  import { searchError, searchText, status, type Hit } from '../lib/search'
+  import { player, now, go, openHit } from '../lib/session.svelte'
   import Icon from '../ui/Icon.svelte'
   import Unfull from '../ui/Unfull.svelte'
   import Refresh from '../ui/Refresh.svelte'
@@ -50,7 +52,39 @@
   // 手機裡打得開的：存下來的，加上最近看過自動留下的
   const onDevice = (id: string) => !!(saved[id] || recent[id])
 
+  let hits = $state<Hit[]>([])
+  let message = $state('')
+  const query = $derived(q.trim())
+  const searching = $derived(!guestCode && [...query].length >= 2)
+  $effect(() => {
+    hits = []
+    message = ''
+    if (!searching) return
+    if (offlineOnly || !navigator.onLine) {
+      // 剛打開時先顯示手機裡的書，還不知道有沒有網路，別急著說沒有
+      message = checking && navigator.onLine ? '連線中…' : searchError(true)
+      return
+    }
+    const text = query, filter = tab, convert = prefs.s2t
+    const ids = filter === '手機裡' ? Object.keys({ ...saved, ...recent }).filter(onDevice) : []
+    const controller = new AbortController()
+    const { signal } = controller
+    message = '查詢中…'
+    const timer = setTimeout(async () => {
+      try {
+        const r = await searchText(text, filter, ids, convert, signal, getJson)
+        if (signal.aborted) return
+        hits = r.hits
+        message = status(r)
+      } catch (e) {
+        if (!signal.aborted) message = searchError(plainError(e).kind === 'offline')
+      }
+    }, 300)
+    return () => { clearTimeout(timer); controller.abort() }
+  })
+
   async function load() {
+    if (!navigator.onLine) offlineOnly = true
     try {
       lib = await getJson<Lib>('/api/library')
       err = ''
@@ -201,7 +235,7 @@
     <div class="find">
       <label class="search">
         <Icon name="search" size={18} />
-        <input type="search" placeholder="找書名、作者" value={q} oninput={(e) => setQ(e.currentTarget.value)} />
+        <input type="search" placeholder="找書名、作者、內文" maxlength="100" value={q} oninput={(e) => setQ(e.currentTarget.value)} />
       </label>
       <button class="sort" onclick={toggleSort} aria-label={prefs.shelfSort === 'pub' ? '目前照發表日排，點一下改照最近加入' : '目前照最近加入排，點一下改照發表日'} title={prefs.shelfSort === 'pub' ? '改照最近加入排' : '改照發表日排'}>{prefs.shelfSort === 'pub' ? '發表日' : '最近加入'}</button>
     </div>
@@ -296,8 +330,19 @@
   {#if list.length > limit}
     <button class="more" onclick={() => (limit += 60)}>再列 60 本（還有 {list.length - limit} 本）</button>
   {/if}
-  {#if lib && !list.length}
-    <p class="banner">{q ? `找不到「${q}」。` : offlineOnly && checking ? '連線中…' : tab === '手機裡' || offlineOnly ? '手機裡還沒有存書。連上網後打開一本書，在「顯示」裡按「存下來」，沒網路時就能讀。' : '這一格沒有書。換個分頁看看。'}</p>
+  {#if searching}
+    <section class="matches">
+      <h2>內文裡找到</h2>
+      {#each hits as hit}
+        <button onclick={() => openHit(hit)}>
+          <span>{hit.title} · {hit.chapterTitle || `第 ${hit.ch + 1} 章`}</span>
+          {hit.before}<strong>{hit.match}</strong>{hit.after}
+        </button>
+      {/each}
+      <p role="status">{message}</p>
+    </section>
+  {:else if lib && !list.length}
+    <p class="banner">{q ? (offlineOnly ? '手機裡沒有符合的書名或作者。' : `找不到「${q}」。`) : offlineOnly && checking ? '連線中…' : tab === '手機裡' || offlineOnly ? '手機裡還沒有存書。連上網後打開一本書，在「顯示」裡按「存下來」，沒網路時就能讀。' : '這一格沒有書。換個分頁看看。'}</p>
   {/if}
 
   {#if now.id}
@@ -426,7 +471,22 @@
     padding: 0 10px;
     color: var(--tape-dim);
   }
+  .matches { margin: 20px 16px; overflow-wrap: anywhere; }
+  .matches h2 { font-size: 18px; }
+  .matches button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border-top: 1px solid var(--tape-line);
+    padding: 14px 0;
+    line-height: 1.6;
+    font-weight: 400;
+    white-space: normal;
+  }
+  .matches span { display: block; color: var(--tape-dim); }
+  .matches strong { font-weight: 800; }
   .search input {
+    min-width: 0;
     flex: 1;
     background: none;
     border: 0;

@@ -669,6 +669,23 @@ export class Book {
     return h.clientWidth - 40
   }
 
+  private flashTimer = 0
+  flash(off: number | null, match: string, fallback: Range | null) {
+    if (!hasHL || !this.ix || !match) return
+    // 只有比例時，在落點附近找最近的一次，不把無關文字標成符合。
+    const text = this.ix.T
+    if (off == null) {
+      const near = this.topPos().off
+      const prev = text.lastIndexOf(match, near), next = text.indexOf(match, near)
+      off = prev < 0 || (next >= 0 && next - near < near - prev) ? next : prev
+    }
+    const r = rangeOf(this.ix, off, off + match.length) ?? fallback
+    if (!r) return
+    if (!this.inView(r) && !fallback) this.scrollToRange(r, 'center', false)
+    CSS.highlights.set('search', new Highlight(r))
+    this.flashTimer = window.setTimeout(() => CSS.highlights.delete('search'), 3000)
+  }
+
   scrollToOff(off: number, smooth = false) {
     if (!this.ix) return
     const r = rangeOf(this.ix, Math.min(off, this.ix.T.length - 1), Math.min(off + 1, this.ix.T.length))
@@ -763,6 +780,8 @@ export class Book {
     this.stopAnim()
     if (!hasHL) return
     CSS.highlights.delete('now')
+    clearTimeout(this.flashTimer)
+    CSS.highlights.delete('search')
     CSS.highlights.delete('mark')
     CSS.highlights.delete('note')
   }
