@@ -10,12 +10,12 @@
 - `GET /api/search/raw/:id` → `{ id, sig, chapters: [[ch, 純文字], …] }`，純文字就是 `chapters.raw` 解壓後的原樣。逐章解壓並讓出事件迴圈。沒有這本回 404。
 
 ## 意思服務的介面（已經寫好，不在這個倉庫）
-`POST <url>/find`，`Authorization: Bearer <token>`，內容 `{ q, limit, ids? }` → `{ hits: [{ id, sig, ch, a, b, score }] }`，照相近程度排好。`a`、`b` 是那一章純文字的 UTF-32 字元位置（Python 的算法），換成 JS 字串位置時要算對超出 BMP 的字。
+`POST <url>/find`，`Authorization: Bearer <token>`，內容 `{ q, limit, ids? }` → `{ hits: [{ id, sig, ch, a, b, score }] }`，照相近程度排好；書庫裡沒有講到的事就回空的，這裡不用再設門檻。`a`、`b` 是那一章純文字的 UTF-32 字元位置（Python 的算法），換成 JS 字串位置時要算對超出 BMP 的字。
 
 ## 給畫面用的介面
 `GET /api/search/meaning?q=&limit=10&s2t=&source=&audio=&ids=`，參數檢查和 `/api/search/text` 一樣，limit 上限 20。
 - 沒設定：`{ hits: [], state: "unset" }`。
-- 連不上、逾時（4 秒）、回錯：`{ hits: [], state: "down" }`，狀態碼 200。失敗後 30 秒內不再去連，直接回 down。
+- 連不上、逾時（8 秒）、回錯：`{ hits: [], state: "down" }`，狀態碼 200。失敗後 30 秒內不再去連，直接回 down。
 - 正常：`{ hits, state: "ok" }`。每筆欄位和 `/api/search/text` 相同：`before` 與 `match` 是空字串，`after` 是那一段開頭約 90 字（去掉開頭空白，換行變空格，照畫面的繁簡）；`off`、`frac`、`sec` 指到那一段開頭第一個非空白字，算法與關鍵字那邊共用。
 - 有 `source`／`audio`／`ids` 篩選時，先在 search.db 算出符合的 id 再交給意思服務，不可拿到結果才篩。
 - 回來的 `sig` 和 search.db 對不上、章不存在、位置超出範圍、欄位型別不對：丟掉那一筆，不可出錯。

@@ -70,7 +70,7 @@ export function meaningSearch(db: Dbs, dir: string, config: Config['meaning'], i
     let positions: unknown[]
     try {
       const response = await fetch(`${config.url}/find`, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(4000),
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
         headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ q, limit, ids }),
       })

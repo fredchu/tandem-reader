@@ -104,7 +104,7 @@ for (const enabled of [false, true]) test(`意思搜尋：${enabled ? '啟用' :
   await api(route+'&ids=missing,'+article.id); assert.deepEqual(requests.at(-1).body.ids,[article.id])
   const before = Date.now()
   assert.deepEqual(await api('meaning?q=timeout'), { state:'down', hits:[] })
-  assert.ok(Date.now()-before >= 3900)
+  assert.ok(Date.now()-before >= 7900)
   const count = requests.length
   assert.equal((await api(route)).state,'down'); assert.equal(requests.length,count)
 })
