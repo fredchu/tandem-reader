@@ -1741,7 +1741,7 @@
     padding-top: var(--safe-t);
   }
   .preview { justify-content: center; flex-wrap: wrap; font-size: 14px; }
-  .preview button { padding: 8px; border: 1px solid var(--tape-line); }
+  .preview button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--tape-line); }
   .deckapp.fake .spine:not(.viewing) {
     display: none;
   }

@@ -472,7 +472,7 @@
     color: var(--tape-dim);
   }
   .matches { margin: 20px 16px; overflow-wrap: anywhere; }
-  .matches h2 { font-size: 18px; }
+  .matches h2 { font-size: 18px; margin: 0 0 10px; padding: 0; }
   .matches button {
     display: block;
     width: 100%;
